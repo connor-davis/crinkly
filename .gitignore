@@ -1,0 +1,13 @@
+# This checkout also contains private material. Review each new public path.
+/*
+!/.gitignore
+!/.github/
+/.github/*
+!/.github/README.md
+!/firebase.json
+!/firebase/
+/firebase/*
+!/firebase/firestore.rules
+!/tests/
+/tests/*
+!/tests/deny-all.mjs
