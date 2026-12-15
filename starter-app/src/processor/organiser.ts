@@ -14,6 +14,7 @@ import {
   query,
   runTransaction,
   serverTimestamp,
+  Timestamp,
   type Firestore,
 } from "../app/data";
 import { z } from "zod";
@@ -27,6 +28,7 @@ import {
   boardPath,
   eventPath,
   historyPath,
+  registrationPath,
   controlPath,
   clubAuditPath,
 } from "../app/paths";
@@ -44,6 +46,7 @@ import {
   requireState,
   type State,
 } from "../domain/competition";
+import { calendar } from "../domain/calendar";
 import { rebuild, topTen } from "../domain/standings";
 import { operationsView } from "../domain/operations";
 import {
@@ -709,6 +712,12 @@ export async function processRequest(
             )
           : [];
 
+      // The registration window of a running tournament, read now so it can be closed when registration ends.
+      const window =
+        a.kind !== "create" && !clubWide && before.phase === "Registration"
+          ? await tx.get(doc(db, registrationPath(target!)))
+          : undefined;
+
       // Apply the command to the current state. The result is the new tournament state.
       const after = apply(
         before,
@@ -1137,6 +1146,21 @@ export async function processRequest(
         tx.set(records.entry(player), { summary, desk });
       if (publish) tx.set(records.board, publicData);
 
+      // A new tournament opens its registration window from the calendar for its Monday.
+      // The window closes once the tournament leaves registration.
+      if (a.kind === "create") {
+        const c = calendar(after.monday);
+        tx.set(doc(db, registrationPath(target!)), {
+          monday: after.monday,
+          open: true,
+          priorityOpen: Timestamp.fromMillis(c.priorityOpen),
+          priorityClose: Timestamp.fromMillis(c.priorityClose),
+          publicOpen: Timestamp.fromMillis(c.publicOpen),
+          close: Timestamp.fromMillis(c.close),
+        });
+      } else if (window?.get("open") === true && after.phase !== "Registration")
+        tx.update(doc(db, registrationPath(target!)), { open: false });
+
       // Clear the pending flag. The request now carries its final result.
       tx.update(ref, {
         pendingAt: deleteField(),
@@ -1341,6 +1365,14 @@ export async function checkPublication(
       requireState(
         equal(published.data(), publicBoard(current)),
         "The bracket and tournament records disagree.",
+      );
+
+      // A registration window, where there is one, is open only while the tournament is in registration.
+      const window = await tx.get(doc(db, registrationPath(tid)));
+      requireState(
+        !window.exists() ||
+          window.get("open") === (current.phase === "Registration"),
+        "The registration window and tournament records disagree.",
       );
     }
 

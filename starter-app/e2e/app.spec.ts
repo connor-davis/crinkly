@@ -6,6 +6,7 @@ import { initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { demoBoard, demoTournament, roles } from "../src/app/demo";
 import { areas } from "../src/app/model";
+import { weekDates } from "../src/domain/week";
 import assert from "node:assert/strict";
 
 // Stops unless the test Firestore emulator is running.
@@ -306,6 +307,96 @@ for (const role of roles)
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   });
+
+// Two more published boards beside the demo one: one in registration soon, one further away.
+const spring = {
+  published: true,
+  id: "2027-03-08-aaaaaa",
+  name: "Spring Cup",
+  monday: "2027-03-08",
+  phase: "Registration",
+  matches: [],
+};
+const summer = {
+  ...spring,
+  id: "2027-06-07-bbbbbb",
+  name: "Summer Cup",
+  monday: "2027-06-07",
+};
+
+test("the player Tournaments page lists tournaments, and the picker switches them", async ({
+  page,
+  browser,
+}) => {
+  const extras = [spring, summer].map((b) =>
+    db.doc("publicCompetitions/" + b.id),
+  );
+  const desk = await browser.newPage();
+  try {
+    await Promise.all(extras.map((d, i) => d.set([spring, summer][i])));
+
+    // The player sees both with their dates, the entry fee and the registration times, before entering.
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.goto("/app/account");
+    await quickSignIn(page, "Player");
+    await page.goto("/app/player/tournaments");
+    for (const t of [spring, summer]) {
+      const card = page.getByRole("group", { name: t.name });
+      // The browser and Node write the date range with different dashes and spaces.
+      const range = weekDates(t.monday).range.split(/[^\p{L}\p{N}]+/u);
+      await expect(card).toContainText(new RegExp(range.join(".{1,6}")));
+      await expect(card).toContainText("R100 cash");
+      await expect(card).toContainText("Priority:");
+      await expect(card).toContainText("16 places");
+      await expect(card).toContainText(/Entries (are )?(open|closed)/);
+    }
+    await fits(page);
+
+    // The finished or running demo tournament is the only one that can be looked at in the past section.
+    await expect(page.getByText("Past tournaments")).toHaveCount(0);
+
+    // Picking one opens its entry page with its id in the address.
+    await page.getByRole("link", { name: /View and enter Summer Cup/ }).click();
+    await expect(page).toHaveURL(new RegExp("/player/entry\\?t=" + summer.id));
+    await expect(
+      page.getByRole("combobox", { name: "Tournament", exact: true }),
+    ).toContainText("Summer Cup");
+
+    // The staff desk has the same picker, and it switches tournaments.
+    await desk.setViewportSize({ width: 1024, height: 800 });
+    await desk.goto("http://127.0.0.1:5183/app/staff/table");
+    await quickSignIn(desk, "Staff");
+    const picker = desk.getByRole("combobox", {
+      name: "Tournament",
+      exact: true,
+    });
+    await expect(picker).toContainText("Demo Cup");
+    await choose(desk, "Tournament", /Spring Cup/);
+    await expect(desk).toHaveURL(new RegExp("t=" + spring.id));
+    await expect(picker).toContainText("Spring Cup");
+    await expect(
+      desk.getByText("organiser starts the next competition", { exact: false }),
+    ).toBeVisible();
+    await choose(desk, "Tournament", /Demo Cup/);
+    await expect(picker).toContainText("Demo Cup");
+
+    // Links keep the picked tournament.
+    await choose(desk, "Tournament", /Summer Cup/);
+    await desk
+      .getByRole("link", { name: "Schedule", exact: true })
+      .first()
+      .click();
+    await expect(desk).toHaveURL(new RegExp("/schedule\\?t=" + summer.id));
+
+    // With only one tournament left, the picker goes away.
+    await Promise.all(extras.map((d) => d.delete()));
+    await expect(picker).toHaveCount(0);
+    await expect(desk.locator("main h1, main h2").first()).toBeVisible();
+  } finally {
+    await desk.close();
+    await Promise.all(extras.map((d) => d.delete()));
+  }
+});
 
 test("two real-time sessions see provisional and approved updates", async ({
   page,
@@ -907,7 +998,7 @@ test("account verification, profile and role management", async ({
   await page.getByRole("button", { name: "Join championship" }).click();
   const guide = page.getByRole("dialog");
   await expect(guide.getByText("Welcome to Crinkly")).toBeVisible();
-  await expect(guide.getByText("Step 1 of 10")).toBeVisible();
+  await expect(guide.getByText("Step 1 of 11")).toBeVisible();
   await guide.getByText("Skip tour").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByLabel("Display name").fill("Test User");

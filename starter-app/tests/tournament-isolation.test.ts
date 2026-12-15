@@ -8,6 +8,7 @@ import {
 } from "@firebase/rules-unit-testing";
 import {
   doc,
+  getDoc,
   serverTimestamp,
   Timestamp,
   writeBatch,
@@ -20,8 +21,10 @@ import {
   boardPath,
   eventPath,
   memberPath,
+  registrationPath,
   tournamentPath,
 } from "../src/app/paths";
+import { calendar } from "../src/domain/calendar";
 import { tournamentId } from "../src/domain/tournaments";
 
 // Two tournaments, with ids in the real format.
@@ -272,3 +275,186 @@ it.each([
   },
   60000,
 );
+
+// The registration window is written only when the tournament is created, from its own calendar, and closed later.
+it("lets the worker open a registration window on create and close it when registration ends", async () => {
+  expect(process.env.FIRESTORE_EMULATOR_HOST).toBe("127.0.0.1:18588");
+  const env = await initializeTestEnvironment({
+    projectId: "demo-crinkly-window",
+    firestore: {
+      host: "127.0.0.1",
+      port: 18588,
+      rules: readFileSync("firestore.rules", "utf8"),
+    },
+  });
+  try {
+    await env.clearFirestore();
+    const monday = "2027-02-08";
+    const suffix = "abc123";
+    const tid = monday + "-" + suffix;
+    const c = calendar(monday);
+    const at = (ms: number) => Timestamp.fromMillis(ms);
+
+    // A window exactly as the calendar sets it, plus a way to spoil one field.
+    const window = (change: Record<string, unknown> = {}) => ({
+      monday,
+      open: true,
+      priorityOpen: at(c.priorityOpen),
+      priorityClose: at(c.priorityClose),
+      publicOpen: at(c.publicOpen),
+      close: at(c.close),
+      ...change,
+    });
+    const pendingAt = Timestamp.now();
+    const org = env
+      .authenticatedContext("org", {
+        email: "org@example.test",
+        email_verified: true,
+        firebase: { sign_in_provider: "google.com", identities: {} },
+      })
+      .firestore() as unknown as Firestore;
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await ctx
+        .firestore()
+        .doc(memberPath("org"))
+        .set({ role: "organiser", email: "org@example.test" });
+    });
+
+    // Saves the request the operation answers, then builds the operation's batch.
+    const operation = async (
+      id: string,
+      action: Record<string, unknown>,
+      revision: number,
+      phase: string,
+      extra: (batch: WriteBatch) => void,
+    ) => {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        const admin = ctx.firestore();
+        await admin.doc("requests/org").set({
+          id,
+          uid: "org",
+          role: "organiser",
+          week: "",
+          ...(action.kind === "create" ? {} : { tournament: tid }),
+          revision: 0,
+          action,
+          pendingAt,
+        });
+        await admin
+          .doc("club/control")
+          .set({ lastOperation: "older", revision: 0 });
+      });
+      const batch = writeBatch(org);
+      batch.set(doc(org, "club/control"), { lastOperation: id, revision: 0 });
+      batch.set(doc(org, "operations/" + id), {
+        uid: "org",
+        role: "organiser",
+        week: monday,
+        tournament: tid,
+        ownSeat: -1,
+        fingerprint: "x",
+        revision,
+        action,
+        operator: "org",
+        at: serverTimestamp(),
+        submitted: pendingAt,
+        warnings: [],
+        statements: [],
+        ratingHash: "",
+      });
+      batch.set(doc(org, tournamentPath(tid)), {
+        id: tid,
+        name: "Cup",
+        monday,
+        allowOverlap: false,
+        phase,
+        revision,
+        lastOperation: id,
+        pot: 0,
+        fixtures: [],
+      });
+      extra(batch);
+      return batch;
+    };
+    const create = { kind: "create", name: "Cup", monday, allowOverlap: false };
+    const first = suffix + "0000-4000-8000-000000000000";
+
+    // Anything that departs from the calendar, or is not an open window, is refused.
+    for (const bad of [
+      window({ publicOpen: at(c.publicOpen + 3600000) }),
+      window({ close: at(c.close - 1) }),
+      window({ priorityOpen: at(c.priorityOpen - 86400000) }),
+      window({ open: false }),
+      window({ monday: "2027-02-15" }),
+      { ...window(), applicant: "x" },
+    ])
+      await assertFails(
+        (
+          await operation(first, create, 1, "Registration", (batch) =>
+            batch.set(doc(org, registrationPath(tid)), bad),
+          )
+        ).commit(),
+      );
+
+    // A window for some other tournament cannot ride on this operation.
+    await assertFails(
+      (
+        await operation(first, create, 1, "Registration", (batch) =>
+          batch.set(doc(org, registrationPath(monday + "-ffffff")), window()),
+        )
+      ).commit(),
+    );
+
+    // The create operation opens the window.
+    await assertSucceeds(
+      (
+        await operation(first, create, 1, "Registration", (batch) =>
+          batch.set(doc(org, registrationPath(tid)), window()),
+        )
+      ).commit(),
+    );
+
+    // Anyone may read it while it is open.
+    const guest = env.unauthenticatedContext().firestore();
+    await assertSucceeds(
+      getDoc(doc(guest as unknown as Firestore, registrationPath(tid))),
+    );
+
+    // A later operation cannot rewrite it, or close it while the tournament is still in registration.
+    const later = { kind: "incident", reason: "Check the table" };
+    const second = "5e5e5e5e-0000-4000-8000-000000000000";
+    await assertFails(
+      (
+        await operation(second, later, 2, "Registration", (batch) =>
+          batch.update(doc(org, registrationPath(tid)), { open: false }),
+        )
+      ).commit(),
+    );
+    await assertFails(
+      (
+        await operation(second, later, 2, "Draw review", (batch) =>
+          batch.update(doc(org, registrationPath(tid)), {
+            open: false,
+            close: at(c.close + 86400000),
+          }),
+        )
+      ).commit(),
+    );
+
+    // Once the tournament leaves registration, the window may be closed, and only closed.
+    await assertSucceeds(
+      (
+        await operation(second, later, 2, "Draw review", (batch) =>
+          batch.update(doc(org, registrationPath(tid)), { open: false }),
+        )
+      ).commit(),
+    );
+
+    // A closed window is no longer public.
+    await assertFails(
+      getDoc(doc(guest as unknown as Firestore, registrationPath(tid))),
+    );
+  } finally {
+    await env.cleanup();
+  }
+}, 30000);

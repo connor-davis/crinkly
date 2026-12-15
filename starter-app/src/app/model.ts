@@ -59,6 +59,7 @@ export const areas = {
   player: [
     ["/player", "Overview"],
     ["/player/entry", "Tournament"],
+    ["/player/tournaments", "Tournaments"],
     ["/player/register", "Registration"],
     ["/player/fixtures", "My fixtures"],
     ["/player/swaps", "Swaps"],

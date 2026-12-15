@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight, Maximize, Trophy } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { ScrollArea } from "../components/ui/scroll-area";
 import { Bracket } from "../features/bracket/Bracket";
+import { TournamentPicker } from "../features/tournament/TournamentPicker";
 import { PublicView } from "../domain/week";
 import { Week } from "../domain/week";
 import { live } from "./firebase";
@@ -36,6 +37,7 @@ export function BoardPage() {
     <WithMatches>
       {(matches) => (
         <>
+          <TournamentPicker />
           <div className="pageOverline">
             <Trophy size={15} /> Crinkly Waterfall ·{" "}
             {scheduled ? range : "Awaiting draw"}
@@ -95,6 +97,7 @@ export function SchedulePage() {
   const { scheduled, range, dates } = useContext(Week);
   return (
     <>
+      <TournamentPicker />
       <WithMatches>
         {(matches) =>
           matches.length ? (

@@ -17,7 +17,13 @@ import {
 } from "../components/ui/sheet";
 import { Ellipsis } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
+import {
+  Link,
+  Outlet,
+  useLocation,
+  useNavigate,
+  useSearch,
+} from "@tanstack/react-router";
 import { z } from "zod";
 import { onAuthStateChanged } from "firebase/auth";
 import {
@@ -45,7 +51,7 @@ import {
   useRecord,
 } from "./firebase";
 import { areas, board } from "./model";
-import { useTournaments } from "./tournaments";
+import { pickSelected, useTournaments } from "./tournaments";
 import { session, publicBoard } from "./sessionContext";
 import "../styles/shell.css";
 
@@ -135,15 +141,20 @@ export function Shell() {
   // Signed-out spectators only need scores. Reading the player book needs
   // neither the installation status nor a live tournament subscription.
   const listed = useTournaments(member || spectator);
-  const featured = listed?.featured;
+  // The tournament named by "?t=", or the featured one when it is absent or unknown.
+  const picked = useSearch({
+    strict: false,
+    select: (s) => (s as { t?: string }).t,
+  });
+  const selected = listed && pickSelected(listed.list, listed.featured, picked);
   const latest = useMemo(
     () =>
       listed && {
-        value: featured ?? noBoard,
+        value: selected ?? noBoard,
         cached: listed.cached,
         error: listed.error,
       },
-    [listed, featured],
+    [listed, selected],
   );
 
   // Persist only strict, published score fields. All private snapshots stay in memory.
@@ -294,7 +305,7 @@ export function Shell() {
           matches: data?.value && (data.value.phase ? data.value.matches : []),
           phase: data?.value?.phase,
           monday: data?.value?.monday,
-          tournament: featured?.id,
+          tournament: selected?.id,
           tournaments: listed?.list,
           loaded: !!listed,
           paused: !!alert,

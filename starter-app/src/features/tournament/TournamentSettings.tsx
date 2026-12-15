@@ -12,6 +12,7 @@ import { weekDates } from "../../domain/week";
 
 // Short description shown under each tool link, keyed by the link's route.
 export const tools: Record<string, string> = {
+  "/player/tournaments": "Dates, fee and entry times for every tournament.",
   "/player/register": "Choose available nights and a preferred time.",
   "/player/fixtures": "Your confirmed fixtures, scores and fee status.",
   "/player/swaps": "Request an exchange or respond to an offer.",
@@ -133,7 +134,10 @@ export function Settings({
               <p>Local exercises use a separate set of example results.</p>
               {areas[role]
                 .slice(primary)
-                .filter(([to]) => to !== "/player/receipts")
+                .filter(
+                  ([to]) =>
+                    !["/player/receipts", "/player/tournaments"].includes(to),
+                )
                 .map(([to, title]) => (
                   <Link
                     className="settingRow"

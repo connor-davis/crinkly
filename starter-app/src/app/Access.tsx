@@ -21,6 +21,8 @@ import { eventPath } from "./paths";
 import { membersPath } from "./paths";
 import { session, publicBoard } from "./sessionContext";
 import { WithMatches } from "./MatchWidgets";
+import { PlayerTournaments } from "../features/tournament/PlayerTournaments";
+import { TournamentPicker } from "../features/tournament/TournamentPicker";
 
 // Role screens load on demand. The workspace is only used in the local test environment.
 const Settings = lazy(() =>
@@ -65,7 +67,7 @@ export function Access() {
   const exercise = actual.startsWith("/practice/");
   const path = exercise ? actual.slice("/practice".length) : actual;
 
-  // The path of the featured tournament's data in the database. There is none until one is created.
+  // The path of the selected tournament's data in the database. There is none until one is created.
   const base = tournament ? eventPath(tournament) : undefined;
 
   // Read the signed-in user's own record for this role.
@@ -257,7 +259,12 @@ export function Access() {
       )}
       {role && !allowed ? (
         <p role="alert">This page requires a different role.</p>
-      ) : failed || info?.error ? (
+      ) : failed ? (
+        <p role="alert">Access unavailable</p>
+      ) : role === "player" && path === "/player/tournaments" ? (
+        // The tournament list comes from the public boards, so it needs no private record first.
+        <PlayerTournaments />
+      ) : info?.error ? (
         <p role="alert">Access unavailable</p>
       ) : role && (info || (loaded && !tournament)) ? (
         <>
@@ -265,7 +272,10 @@ export function Access() {
             <nav className="areaNav" aria-label="Settings">
               {areas[role]
                 .slice(role === "organiser" ? 3 : 2)
-                .filter(([to]) => to !== "/player/receipts")
+                .filter(
+                  ([to]) =>
+                    !["/player/receipts", "/player/tournaments"].includes(to),
+                )
                 .map(([to, label]) => (
                   <Link
                     to="/practice/$role/$tool"
@@ -283,18 +293,23 @@ export function Access() {
           ) : path === "/" + role ? (
             <Settings role={role} desk={desk} practice={!!demo} />
           ) : connected ? (
-            <Tournament
-              key={uid + path}
-              uid={uid}
-              path={path}
-              role={role}
-              practice={!timed}
-              profileName={profile?.name}
-              matches={matches ?? []}
-              desk={desk}
-              paused={paused}
-              offline={!!info?.cached || !!cached}
-            />
+            <>
+              {!["/organiser/users", "/player/receipts"].includes(path) && (
+                <TournamentPicker />
+              )}
+              <Tournament
+                key={uid + path + tournament}
+                uid={uid}
+                path={path}
+                role={role}
+                practice={!timed}
+                profileName={profile?.name}
+                matches={matches ?? []}
+                desk={desk}
+                paused={paused}
+                offline={!!info?.cached || !!cached}
+              />
+            </>
           ) : hosted || !demo ? (
             <p>
               Practice tools are available only in the local test environment.

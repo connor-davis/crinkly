@@ -106,7 +106,7 @@
   min-height: 44px;
   max-width: 100%;
 }
-.settingPanel a:not(.roleChoice) {
+.settingPanel a:not(.roleChoice):not([data-slot="button"]) {
   color: var(--gold);
 }
 .settingPanel .roleChoice {

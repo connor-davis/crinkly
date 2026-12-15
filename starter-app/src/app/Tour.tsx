@@ -35,6 +35,12 @@ const steps: Record<Role, Step[]> = {
       body: "This short tour shows where everything is. 16 players, one table, one champion.",
     },
     {
+      title: "Tournaments",
+      body: "Every open and upcoming tournament with its dates, R100 entry fee and registration times. Choose one to view and enter it.",
+      page: "/player",
+      target: link("/player/tournaments"),
+    },
+    {
       title: "Registration",
       body: "When entries open, choose every time slot you can play and confirm Friday. Entries open Wednesday 12:00 and close Thursday 20:00 in the week before play.",
       page: "/player",

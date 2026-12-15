@@ -27,8 +27,30 @@ service cloud.firestore {
         (data.preferred == null || data.preferred in data.available) &&
         data.friday == true && data.receivedAt == request.time;
     }
+    // The start of a tournament's Monday in South African time (UTC+2), found from its "YYYY-MM-DD" date.
+    function mondayStart(monday) {
+      let part = monday.split('-');
+      return timestamp.date(int(part[0]), int(part[1]), int(part[2])) - duration.value(2, 'h');
+    }
+    // The four registration times, exactly as the calendar sets them for that Monday.
+    function windowTimes(w, monday) {
+      let start = mondayStart(monday);
+      return w.priorityOpen == start - duration.value(7, 'd') + duration.value(12, 'h') &&
+        w.priorityClose == start - duration.value(6, 'd') + duration.value(20, 'h') &&
+        w.publicOpen == start - duration.value(5, 'd') + duration.value(12, 'h') &&
+        w.close == start - duration.value(4, 'd') + duration.value(20, 'h');
+    }
+    // Anyone may read an open window. The worker may read a closed one too.
+    // The worker opens the window when the tournament is created, and closes it when registration ends.
     match /registrationWindows/{event} {
-      allow get: if resource.data.open == true;
+      allow get: if resource.data.open == true || canProcess();
+      allow create: if publishingFor(event) && validTid(event) && operation().action.kind == 'create' &&
+        request.resource.data.keys().hasOnly(['monday','open','priorityOpen','priorityClose','publicOpen','close']) &&
+        request.resource.data.open == true && request.resource.data.monday == tournament().monday &&
+        windowTimes(request.resource.data, tournament().monday);
+      allow update: if publishingFor(event) && validTid(event) && resource.data.open == true &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['open']) &&
+        request.resource.data.open == false && tournament().phase != 'Registration';
     }
     match /events/{event}/applications/{uid} {
       allow get: if signedIn() && uid == request.auth.uid && hasRole('player');

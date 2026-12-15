@@ -4,7 +4,8 @@ import type { z } from "zod";
 import { collection, limit, onSnapshot, query, where } from "./data";
 import { db } from "./firebase";
 import { board } from "./model";
-import { finished } from "../domain/tournaments";
+import { finished, tournamentIdPattern } from "../domain/tournaments";
+import { weekDates } from "../domain/week";
 
 // One published tournament board, with its id taken from the document name.
 export type Tournament = z.infer<typeof board> & { id: string };
@@ -12,18 +13,44 @@ export type Tournament = z.infer<typeof board> & { id: string };
 // Picks the tournament to show by default: the earliest one that has not finished.
 // When all of them have finished, it is the latest one.
 export function pickFeatured(list: Tournament[]) {
-  // Oldest first, using the id to settle two tournaments on the same Monday.
-  const sorted = [...list]
-    .filter((t) => t.monday)
-    .sort(
-      (a, b) =>
-        (a.monday ?? "").localeCompare(b.monday ?? "") ||
-        a.id.localeCompare(b.id),
-    );
+  const sorted = sortTournaments(list);
   return (
     sorted.find((t) => !finished(t.phase ?? "")) ?? sorted[sorted.length - 1]
   );
 }
+
+// Sorts tournaments oldest first, using the id to settle two on the same Monday.
+export function sortTournaments(list: Tournament[]) {
+  return [...list]
+    .filter((t) => t.monday)
+    .sort(
+      (a, b) => a.monday!.localeCompare(b.monday!) || a.id.localeCompare(b.id),
+    );
+}
+
+// Checks the "t" search value: a tournament id, or nothing. Anything else is dropped.
+export function tournamentSearch(value: unknown) {
+  return typeof value === "string" && tournamentIdPattern.test(value)
+    ? value
+    : undefined;
+}
+
+// The tournament the "t" search value names. An absent or unknown id gives the featured one.
+export function pickSelected(
+  list: Tournament[],
+  featured: Tournament | undefined,
+  id: string | undefined,
+) {
+  return list.find((t) => t.id === id) ?? featured;
+}
+
+// One line that names a tournament: its name, its dates and its phase.
+export const tournamentLabel = (t: Tournament) =>
+  (t.name ?? "Tournament") +
+  " · " +
+  weekDates(t.monday).range +
+  " · " +
+  (t.phase ?? "");
 
 // Listens to every published board, up to fifty. Returns nothing until the first answer arrives.
 export function useTournaments(enabled: boolean) {

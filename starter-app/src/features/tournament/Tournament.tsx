@@ -381,7 +381,10 @@ export function Tournament({
             d.phase === "Playing" &&
             d.current >= 8 && <Attendance d={d} send={send} />}
           {role === "organiser" && path === "/organiser/tournament" && (
-            <TournamentList tournaments={tournaments ?? []} />
+            <TournamentList
+              tournaments={tournaments ?? []}
+              selected={tournament}
+            />
           )}
         </fieldset>
       )}

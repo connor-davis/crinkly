@@ -23,7 +23,7 @@ export const publicBoard = createContext<{
   matches?: Match[];
   phase?: string;
   monday?: string;
-  // The featured tournament's id, and every published tournament. Loaded is false until the first answer.
+  // The selected tournament's id (the featured one unless "?t=" names another), and every published tournament. Loaded is false until the first answer.
   tournament?: string;
   tournaments?: Tournament[];
   loaded?: boolean;

@@ -48,3 +48,7 @@ export function tournamentId(monday: string, key: string) {
 
 // The pattern every tournament id must follow.
 export const tournamentIdPattern = /^\d{4}-\d\d-\d\d-[0-9a-f]{6}$/;
+
+// The cash entry fee in rand, and how many players get a place. Everyone else waits as a reserve.
+export const entryFee = 100;
+export const places = 16;
