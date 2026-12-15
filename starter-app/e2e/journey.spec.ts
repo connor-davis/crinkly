@@ -1,4 +1,5 @@
 // Journey tests: walk the whole app from first setup, through a tournament, to a new draw.
+import { membersPath } from "../src/app/paths";
 import { test, expect, type Browser, type Page } from "@playwright/test";
 import { initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
@@ -59,14 +60,7 @@ async function join(page: Page, email: string) {
 async function setup(page: Page, browser: Browser) {
   // Checks the database is empty before setup starts.
   const secret = db.doc("internal/setup");
-  expect(
-    (
-      await db
-        .collection("events/" + eventId + "/members")
-        .limit(1)
-        .get()
-    ).empty,
-  ).toBe(true);
+  expect((await db.collection(membersPath).limit(1).get()).empty).toBe(true);
   expect((await db.doc("internal/season").get()).exists).toBe(false);
   expect((await db.collection("history").limit(1).get()).empty).toBe(true);
 

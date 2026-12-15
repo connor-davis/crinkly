@@ -2,7 +2,7 @@
 
 import { ShieldCheck } from "lucide-react";
 import { Button } from "../../components/ui/button";
-import { eventId } from "../../app/demo";
+import { ratingsPath } from "../../app/paths";
 import { useRecord } from "../../app/firebase";
 import { ratingReport } from "../../domain/desk";
 import { RatingTable } from "../bracket/RatingTable";
@@ -11,11 +11,7 @@ import { Panel, Rows, type Props } from "./OpsShared";
 
 // The ratings screen: a private replay of the rating history, a rebuild button and the verified balances.
 export function Ratings({ d, send }: Props) {
-  const result = useRecord(
-    "events/" + eventId + "/views/ratings",
-    ratingReport,
-    { allowMissing: true },
-  );
+  const result = useRecord(ratingsPath, ratingReport, { allowMissing: true });
 
   const data = result?.value;
 

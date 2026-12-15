@@ -9,6 +9,7 @@ import {
 } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
 import assert from "node:assert/strict";
+import { handbookPath, membersPath } from "../src/app/paths";
 
 // The live project and the read-only backup account.
 export const projectId = "crinkly-pool-competition";
@@ -25,17 +26,12 @@ const collections = [
   "operations",
   "history",
   "advanceReceipts",
-  ...[
-    "members",
-    "settings",
-    "applications",
-    "entries",
-    "handbooks",
-    "views",
-    "duties",
-    "noShowWarnings",
-    "statements",
-  ].map((s) => event + "/" + s),
+  "members",
+  "statements",
+  "noShowWarnings",
+  "handbooks",
+  "club",
+  ...["applications", "entries", "views", "duties"].map((s) => event + "/" + s),
 ];
 
 // Builds the path of the audit records for one week.
@@ -114,10 +110,7 @@ export function validate(data: Snapshot) {
     );
     counts[parent] = (counts[parent] ?? 0) + 1;
     if (parent === "operations") expected.add(audit(weekOf(d)) + "/" + id);
-    if (
-      parent === event + "/members" &&
-      d.fields?.role?.stringValue === "organiser"
-    )
+    if (parent === membersPath && d.fields?.role?.stringValue === "organiser")
       organiser = true;
   }
 
@@ -128,7 +121,7 @@ export function validate(data: Snapshot) {
       paths.has("publicCompetitions/winter-cup"),
   );
   for (const role of ["staff", "organiser"])
-    assert(paths.has(event + "/handbooks/" + role));
+    assert(paths.has(handbookPath(role)));
 
   // Every expected audit record must be present, and every audit record must be expected.
   for (const p of expected) assert(paths.has(p));
@@ -136,7 +129,7 @@ export function validate(data: Snapshot) {
 
   // Earlier v1 exports predate personal statements. Accept the missing
   // count only when the archive contains no such documents.
-  const statements = event + "/statements";
+  const statements = "statements";
   if (!Object.hasOwn(data.counts, statements) && counts[statements] === 0)
     delete counts[statements];
 

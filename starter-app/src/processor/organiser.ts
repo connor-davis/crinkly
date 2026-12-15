@@ -18,6 +18,12 @@ import {
 } from "../app/data";
 import { z } from "zod";
 import { roles, eventId } from "../app/demo";
+import {
+  memberPath,
+  statementPath,
+  ratingsPath,
+  topTenPath,
+} from "../app/paths";
 import { deskView, ratingReport } from "../domain/desk";
 import { personalRecords, statement } from "../domain/statements";
 import { board } from "../app/model";
@@ -341,7 +347,7 @@ export async function processRequest(
   // The documents this function reads and writes. Each is a path under the tournament.
   const ref = doc(db, "requests/" + uid);
   const control = doc(db, "internal/season");
-  const member = (id: string) => doc(db, base + "/members/" + id);
+  const member = (id: string) => doc(db, memberPath(id));
   const entry = (id: string) => doc(db, base + "/entries/" + id);
   const view = (name: string) => doc(db, base + "/views/" + name);
   const pub = doc(db, "publicCompetitions/" + eventId);
@@ -600,7 +606,7 @@ export async function processRequest(
 
       // Finishing needs a rating review that matches the current revision.
       const reviewed =
-        a.kind === "finish" ? await tx.get(view("ratings")) : undefined;
+        a.kind === "finish" ? await tx.get(doc(db, ratingsPath)) : undefined;
       if (a.kind === "finish")
         requireState(
           role === "organiser" &&
@@ -920,13 +926,16 @@ export async function processRequest(
       )
         tx.set(view("prizes"), { monday: after.monday, pot: after.pot });
       if (leaders)
-        tx.set(view("topTen"), { players: leaders, revision: after.revision });
-      if (ratingData) tx.set(view("ratings"), ratingData);
+        tx.set(doc(db, topTenPath), {
+          players: leaders,
+          revision: after.revision,
+        });
+      if (ratingData) tx.set(doc(db, ratingsPath), ratingData);
 
       // Each changed personal statement is merged into that player's own record.
       for (const { player, value } of statements)
         tx.set(
-          doc(db, base + "/statements/" + player),
+          doc(db, statementPath(player)),
           { [after.monday]: value },
           { mergeFields: [new FieldPath(after.monday)] },
         );
@@ -1092,7 +1101,7 @@ export async function checkPublication(
     // Older retries can legitimately refer to a superseded projection.
     if (current.revision === revision) {
       if (saved.get("ratingHash")) {
-        const snapshot = await tx.get(doc(db, base + "/views/ratings"));
+        const snapshot = await tx.get(doc(db, ratingsPath));
         const data = ratingReport.parse(snapshot.data());
         requireState(
           data.revision === revision &&
@@ -1107,7 +1116,7 @@ export async function checkPublication(
       if (recipients.length) {
         const expectedRows = personalRecords(current);
         for (const uid of recipients) {
-          const record = await tx.get(doc(db, base + "/statements/" + uid));
+          const record = await tx.get(doc(db, statementPath(uid)));
           requireState(
             expectedRows.has(uid) &&
               equal(record.data()?.[current.monday], {

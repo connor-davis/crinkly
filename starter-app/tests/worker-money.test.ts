@@ -1,4 +1,5 @@
 // Checks that cash and prize money are recorded for the right people, and that private money data stays private.
+import { memberPath, statementPath, ratingsPath } from "../src/app/paths";
 import { it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -74,7 +75,7 @@ it("publishes assigned cash, automatic ratings and private final awards with a n
   const monday = "2099-01-05";
 
   // Helper: the statement document for a player.
-  const statement = (uid: string) => base + "/statements/" + uid;
+  const statement = (uid: string) => statementPath(uid);
 
   // Helper: read a document straight from the server, not the local cache.
   const read = async (db: Firestore, path: string) =>
@@ -117,7 +118,7 @@ it("publishes assigned cash, automatic ratings and private final awards with a n
         event: "winter-cup",
       });
       for (const uid of accounts)
-        batch.set(db.doc(base + "/members/" + uid), {
+        batch.set(db.doc(memberPath(uid)), {
           role: role(uid),
           email: uid + "@example.test",
         });
@@ -139,19 +140,17 @@ it("publishes assigned cash, automatic ratings and private final awards with a n
 
     // Set up the tournament, with sixteen players joined, drawn and confirmed.
     advance({ kind: "start", monday });
-    accounts
-      .slice(3)
-      .forEach((uid, i) =>
-        advance(
-          {
-            kind: "join",
-            name: "Person " + String.fromCharCode(i + 65),
-            slots: [Math.floor(i / 2)],
-            friday: true,
-          },
-          uid,
-        ),
-      );
+    accounts.slice(3).forEach((uid, i) =>
+      advance(
+        {
+          kind: "join",
+          name: "Person " + String.fromCharCode(i + 65),
+          slots: [Math.floor(i / 2)],
+          friday: true,
+        },
+        uid,
+      ),
+    );
     advance({ kind: "draw" });
     advance({ kind: "release" });
     for (const uid of state.seats) advance({ kind: "confirm" }, uid);
@@ -223,7 +222,7 @@ it("publishes assigned cash, automatic ratings and private final awards with a n
     state = (await read(machine, "internal/season")) as State;
 
     // The owner can read the ratings, and staff cannot.
-    const ratings = base + "/views/ratings";
+    const ratings = ratingsPath;
     const verified = (await read(owner, ratings))!;
     expect(verified).toMatchObject({
       week: monday,

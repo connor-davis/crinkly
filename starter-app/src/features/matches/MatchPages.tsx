@@ -8,7 +8,8 @@ import { Badge } from "../../components/ui/badge";
 import { useState } from "react";
 import { Card } from "../../components/ui/card";
 import playerRules from "../rules/rulebook.json";
-import { eventId, type Role } from "../../app/demo";
+import { type Role } from "../../app/demo";
+import { handbookPath } from "../../app/paths";
 import { useRecord, ownerTrial } from "../../app/firebase";
 import { handbook } from "../rules/handbook";
 import { ToggleGroup, ToggleGroupItem } from "../../components/ui/toggle-group";
@@ -493,7 +494,7 @@ export function PlayingRules({ role }: { role?: Role }) {
 
   // Load the private handbook only when an official edition is chosen.
   const record = useRecord(
-    edition ? "events/" + eventId + "/handbooks/" + edition : undefined,
+    edition ? handbookPath(edition) : undefined,
     handbook,
   );
 

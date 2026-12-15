@@ -13,7 +13,7 @@ import { doc, runTransaction, serverTimestamp } from "../../app/data";
 import { z } from "zod";
 import { ExternalLink, MessagesSquare } from "lucide-react";
 import { db, useRecord } from "../../app/firebase";
-import { base } from "../../processor/requests";
+import { communityPath } from "../../app/paths";
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
 import { Input } from "../../components/ui/input";
@@ -23,7 +23,7 @@ import { Label } from "../../components/ui/label";
 const prefix = "https://chat.whatsapp.com/";
 
 // Firestore document that holds the invite code and its revision number.
-const path = base + "/settings/community";
+const path = communityPath;
 
 // Checks the saved invite. The revision goes up by one on every save.
 const community = z.object({

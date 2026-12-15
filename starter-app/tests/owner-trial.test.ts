@@ -33,7 +33,7 @@ it.each([false, true])(
     const install = root + "publicCompetitions/installation";
     const board = root + "publicCompetitions/winter-cup";
     const nominee = root + "internal/setup";
-    const member = root + "events/winter-cup/members/";
+    const member = root + "members/";
     const email = "nominee@example.test";
 
     // Helper: a signed-in user with the given email and sign-in provider.
@@ -71,13 +71,10 @@ it.each([false, true])(
         });
         batch.set(admin.doc(board), { published: true, matches: [] });
         for (const edition of ["staff", "organiser"])
-          batch.set(
-            admin.doc(root + "events/winter-cup/handbooks/" + edition),
-            {
-              edition,
-              pages: "[]",
-            },
-          );
+          batch.set(admin.doc(root + "handbooks/" + edition), {
+            edition,
+            pages: "[]",
+          });
         await batch.commit();
       });
 
@@ -112,7 +109,7 @@ it.each([false, true])(
 
       // Only the owner can read the handbooks.
       for (const edition of ["staff", "organiser"]) {
-        const path = root + "events/winter-cup/handbooks/" + edition;
+        const path = root + "handbooks/" + edition;
         expect((await owner.doc(path).get()).get("edition")).toBe(edition);
         await assertFails(other.doc(path).get());
         await assertFails(
@@ -164,12 +161,8 @@ it.each([false, true])(
       // The worker cannot read the season, handbooks, community settings or requests.
       if (worker) {
         await assertFails(machine.doc("internal/season").get());
-        await assertFails(
-          machine.doc(root + "events/winter-cup/handbooks/staff").get(),
-        );
-        await assertFails(
-          machine.doc(root + "events/winter-cup/settings/community").get(),
-        );
+        await assertFails(machine.doc(root + "handbooks/staff").get());
+        await assertFails(machine.doc(root + "club/community").get());
         await assertFails(
           owner
             .collection(root + "requests")
@@ -295,9 +288,7 @@ it.each([false, true])(
           // The event is abandoned, so its top ten is empty.
           expect((await season.get()).get("phase")).toBe("Abandoned");
           expect(
-            (
-              await owner.doc(root + "events/winter-cup/views/topTen").get()
-            ).get("players"),
+            (await owner.doc(root + "club/topTen").get()).get("players"),
           ).toEqual([]);
 
           // A new week starts with one credit carried over.

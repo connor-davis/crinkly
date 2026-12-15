@@ -12,6 +12,21 @@
       "indexes": []
     },
     {
+      "collectionGroup": "club",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "club",
+      "fieldPath": "code",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "club",
+      "fieldPath": "players",
+      "indexes": []
+    },
+    {
       "collectionGroup": "applications",
       "fieldPath": "*",
       "indexes": []
@@ -232,16 +247,6 @@
       ]
     },
     {
-      "collectionGroup": "settings",
-      "fieldPath": "*",
-      "indexes": []
-    },
-    {
-      "collectionGroup": "settings",
-      "fieldPath": "code",
-      "indexes": []
-    },
-    {
       "collectionGroup": "views",
       "fieldPath": "*",
       "indexes": []
@@ -249,11 +254,6 @@
     {
       "collectionGroup": "views",
       "fieldPath": "desk",
-      "indexes": []
-    },
-    {
-      "collectionGroup": "views",
-      "fieldPath": "players",
       "indexes": []
     }
   ]

@@ -1,4 +1,5 @@
 // Checks that competing organiser decisions (cash, incidents and refunds) settle only once, and survive a new week.
+import { memberPath } from "../src/app/paths";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
@@ -137,12 +138,12 @@ it("settles competing cash, incident and refund decisions once across two organi
     await env.withSecurityRulesDisabled(async (ctx) => {
       const seed = ctx.firestore(),
         batch = seed.batch();
-      batch.set(seed.doc(base + "/members/helper"), {
+      batch.set(seed.doc(memberPath("helper")), {
         role: "player",
         email: "helper@example.test",
       });
       for (const { uid } of [...managers, staff])
-        batch.set(seed.doc(base + "/members/" + uid), {
+        batch.set(seed.doc(memberPath(uid)), {
           role: uid === "staff" ? "staff" : "organiser",
           email: uid + "@example.test",
         });
@@ -173,7 +174,7 @@ it("settles competing cash, incident and refund decisions once across two organi
       const saved = await read("operations/" + grant.id);
       expect(saved.get("uid")).toBe(lead.uid);
       expect(saved.get("operator")).toBe(deputy.uid);
-      expect((await read(base + "/members/helper")).get("role")).toBe("staff");
+      expect((await read(memberPath("helper"))).get("role")).toBe("staff");
       expect(silent).toHaveBeenCalledOnce();
     } finally {
       silent.mockRestore();

@@ -3,7 +3,8 @@ import { useState, useEffect } from "react";
 import { BookOpen } from "lucide-react";
 import { z } from "zod";
 import { useRecord } from "../../app/firebase";
-import { base, digest } from "../../processor/requests";
+import { digest } from "../../processor/requests";
+import { handbookPath } from "../../app/paths";
 import { Button } from "../../components/ui/button";
 import {
   Sheet,
@@ -23,7 +24,7 @@ const guide = z.strictObject({
 
 // Loads the guide record and loads it into the frame only after the hash matches.
 function GuideContent() {
-  const record = useRecord(base + "/handbooks/ratings", guide);
+  const record = useRecord(handbookPath("ratings"), guide);
   const html = record?.value?.html;
 
   // The checked HTML. Undefined means the check is still running. An empty string means it failed.

@@ -17,6 +17,7 @@ import { onSnapshot, collection, query, where } from "./data";
 import { auth, db, hosted, timed, useRecord } from "./firebase";
 import { areas, board } from "./model";
 import { eventId, roles, demoBoard, type Role } from "./demo";
+import { membersPath } from "./paths";
 import { session, publicBoard } from "./sessionContext";
 import { WithMatches } from "./MatchWidgets";
 
@@ -104,7 +105,7 @@ export function Access() {
       ].includes(path)
     )
       return;
-    const members = collection(db, base + "/members");
+    const members = collection(db, membersPath);
     return onSnapshot(
       path === "/organiser/users"
         ? members

@@ -19,10 +19,10 @@ import {
   warningKey,
 } from "../../domain/noShowWarnings";
 import { requireState } from "../../domain/validation";
-import { base } from "../../processor/requests";
+import { warningsPath } from "../../app/paths";
 
 // The database path where no-show warnings are stored.
-export const warningPath = base + "/noShowWarnings";
+export const warningPath = warningsPath;
 // A stored warning with its timestamps. A correction must set both the corrector and the time, or neither.
 export const warningRecord = noShowWarning
   .extend({

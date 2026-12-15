@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { Firestore } from "firebase-admin/firestore";
 import { createHash } from "node:crypto";
 import { handbook, ratingGuideHash } from "../src/features/rules/handbook";
-import { eventId } from "../src/app/demo";
+import { handbookPath } from "../src/app/paths";
 
 // Restricted text is supplied separately from the public checkout.
 export async function seedHandbooks(db: Firestore) {
@@ -52,7 +52,7 @@ export async function seedHandbooks(db: Firestore) {
     // Each page contains paired labels and text. Firestore does not store arrays inside arrays.
     const value = { edition, pages: JSON.stringify(editions[edition]) };
     handbook.parse(value);
-    batch.set(db.doc("events/" + eventId + "/handbooks/" + edition), value);
+    batch.set(db.doc(handbookPath(edition)), value);
   }
 
   // Adds the ratings guide, checking its hash first when the file exists.
@@ -64,12 +64,12 @@ export async function seedHandbooks(db: Firestore) {
     const html = readFileSync(guide, "utf8").replaceAll("\r\n", "\n");
     if (createHash("sha256").update(html).digest("hex") !== ratingGuideHash)
       throw Error("Review the changed organiser guide before seeding it.");
-    batch.set(db.doc("events/" + eventId + "/handbooks/ratings"), {
+    batch.set(db.doc(handbookPath("ratings")), {
       edition: "ratings",
       html,
     });
   } else if (process.env.FIRESTORE_EMULATOR_HOST === "127.0.0.1:18588") {
-    batch.set(db.doc("events/" + eventId + "/handbooks/ratings"), {
+    batch.set(db.doc(handbookPath("ratings")), {
       edition: "ratings",
       html: "Synthetic test guide",
     });

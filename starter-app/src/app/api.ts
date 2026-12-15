@@ -1,6 +1,7 @@
 // The request handler the screens use, for things like saving a profile or sending a match action.
 import { auth, db } from "./firebase";
-import { enrol, submit, base } from "../processor/requests";
+import { enrol, submit } from "../processor/requests";
+import { memberPath } from "./paths";
 import { doc, runTransaction } from "./data";
 import { z } from "zod";
 
@@ -30,7 +31,7 @@ export async function call(
       .parse(body);
 
     // Where this member's profile is stored.
-    const ref = doc(db, base + "/members/" + user.uid);
+    const ref = doc(db, memberPath(user.uid));
     await runTransaction(db, async (tx) => {
       await tx.get(ref);
       tx.update(ref, fields);

@@ -1,4 +1,5 @@
 // Browser tests for the whole app: sign-in, routes, live scores, staff and organiser tools, offline drafts and rulebooks.
+import { memberPath, communityPath } from "../src/app/paths";
 import { choose, fits, googleAccount } from "./interactions";
 import { test, expect, type Page } from "@playwright/test";
 import { initializeApp } from "firebase-admin/app";
@@ -869,7 +870,7 @@ test("organiser shares an optional member-only WhatsApp invite and removes it", 
     await expect(page.getByText(/Invite removed/)).toBeVisible();
   } finally {
     await supporter.close();
-    await db.doc("events/" + eventId + "/settings/community").delete();
+    await db.doc(communityPath).delete();
   }
 });
 
@@ -1197,7 +1198,7 @@ test("role rulebooks respect direct links, print access and live revocation", as
   await expect(page).toHaveURL(/edition=staff/);
   await fits(page);
   // Removes the staff role, then checks the staff edition disappears straight away.
-  const grant = db.doc("events/" + eventId + "/members/demo-staff");
+  const grant = db.doc(memberPath("demo-staff"));
   try {
     await grant.update({ role: "player" });
     await expect(editions).toHaveCount(0);

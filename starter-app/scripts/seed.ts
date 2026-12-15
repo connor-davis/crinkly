@@ -4,6 +4,7 @@ import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { demoBoard, eventId, roles } from "../src/app/demo";
+import { memberPath } from "../src/app/paths";
 import assert from "node:assert/strict";
 import { calendar } from "../src/domain/calendar";
 import { Timestamp } from "firebase-admin/firestore";
@@ -50,7 +51,7 @@ for (const role of roles) {
   // Verifies the email and makes sure the member record exists.
   const base = "events/" + eventId;
   await auth.updateUser(uid, { emailVerified: true });
-  const grant = db.doc(base + "/members/" + uid);
+  const grant = db.doc(memberPath(uid));
   if (!(await grant.get()).exists)
     await grant.create({ role, email: role + "@example.test" });
 
@@ -115,13 +116,17 @@ if (!snap.exists) {
     publicOpen: Timestamp.fromMillis(c.publicOpen),
     close: Timestamp.fromMillis(c.close),
   });
-  batch.create(db.doc("events/practice/members/demo-player"), {
-    role: "player",
-    priorOverflow: true,
-  });
-  batch.create(db.doc("events/practice/members/demo-organiser"), {
-    role: "organiser",
-  });
+  // The member profiles are shared with the main demo, so they are merged, not created.
+  batch.set(
+    db.doc(memberPath("demo-player")),
+    { role: "player", priorOverflow: true },
+    { merge: true },
+  );
+  batch.set(
+    db.doc(memberPath("demo-organiser")),
+    { role: "organiser" },
+    { merge: true },
+  );
   await batch.commit();
 }
 console.log("Demo ready");

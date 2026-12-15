@@ -33,6 +33,7 @@ import { Badge } from "../components/ui/badge";
 import { ScrollArea } from "../components/ui/scroll-area";
 import { Button } from "../components/ui/button";
 import { eventId, roles } from "./demo";
+import { memberPath } from "./paths";
 import {
   auth,
   db,
@@ -95,11 +96,9 @@ export function Shell() {
 
   // A role view can be refused when the role changes before its listener hears it.
   const [nonce, setNonce] = useState(0);
-  const grant = useRecord(
-    uid ? "events/" + eventId + "/members/" + uid : undefined,
-    membership,
-    { nonce },
-  );
+  const grant = useRecord(uid ? memberPath(uid) : undefined, membership, {
+    nonce,
+  });
   const role = grant?.value?.role;
   const member = !!uid && !!role;
 

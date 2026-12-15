@@ -6,7 +6,7 @@ import { Checkbox } from "../../components/ui/checkbox";
 import { Button } from "../../components/ui/button";
 import { RatingTable } from "../bracket/RatingTable";
 import { RatingGuide } from "../rules/RatingGuide";
-import { eventId } from "../../app/demo";
+import { ratingsPath } from "../../app/paths";
 import { ratingReport, type Desk } from "../../domain/desk";
 import { useRecord } from "../../app/firebase";
 import {
@@ -20,11 +20,7 @@ import { ReviewHolds } from "./ReviewHolds";
 // Last step of a tournament night: checks ratings and asks the organiser to confirm before finishing.
 export function CloseEvent({ d, send }: { d: Desk; send: Send }) {
   // Load the private rating report for this event.
-  const report = useRecord(
-    "events/" + eventId + "/views/ratings",
-    ratingReport,
-    { allowMissing: true },
-  );
+  const report = useRecord(ratingsPath, ratingReport, { allowMissing: true });
 
   // Tick box state for the sign-off checkbox.
   const [approved, approve] = useState(false);

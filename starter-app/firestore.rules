@@ -8,14 +8,15 @@ service cloud.firestore {
         (request.auth.token.aud in ['demo-crinkly','demo-crinkly-test'] ||
          request.auth.token.firebase.sign_in_provider == 'google.com');
     }
-    function hasRole(event, role) {
-      return signedIn() && get(/databases/$(database)/documents/events/$(event)/members/$(request.auth.uid)).data.role == role;
+    // Roles live on the club member profile, not on one tournament.
+    function hasRole(role) {
+      return signedIn() && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == role;
     }
     // Applications are immutable and keyed by provisioned player UID within the event.
     // No client-supplied priority, official ID, score, payment or competition clock.
     function validApplication(event, data) {
       let dates = get(/databases/$(database)/documents/registrationWindows/$(event)).data;
-      let member = get(/databases/$(database)/documents/events/$(event)/members/$(request.auth.uid)).data;
+      let member = get(/databases/$(database)/documents/members/$(request.auth.uid)).data;
       return dates.open == true && member.role == 'player' &&
         ((member.priorOverflow == true && request.time >= dates.priorityOpen && request.time <= dates.priorityClose) ||
          (request.time >= dates.publicOpen && request.time <= dates.close)) &&
@@ -30,40 +31,40 @@ service cloud.firestore {
       allow get: if resource.data.open == true;
     }
     match /events/{event}/applications/{uid} {
-      allow get: if signedIn() && uid == request.auth.uid && hasRole(event,'player');
+      allow get: if signedIn() && uid == request.auth.uid && hasRole('player');
       allow create: if signedIn() && uid == request.auth.uid && validApplication(event,request.resource.data);
     }
     match /publicCompetitions/{event} {
       allow get: if resource.data.published == true;
     }
-    match /events/{event}/members/{uid} {
-      allow get: if signedIn() && request.auth.uid == uid;
-    }
+    // Roles are now club wide, so these per-tournament reads name the one live tournament until tournaments are split.
     match /events/{event}/weeks/{week}/audit/{id} {
-      allow get: if hasRole(event,'organiser');
-      allow list: if hasRole(event,'organiser') && request.query.limit <= 50;
+      allow get: if event == 'winter-cup' && hasRole('organiser');
+      allow list: if event == 'winter-cup' && hasRole('organiser') && request.query.limit <= 50;
     }
-    match /events/{event}/views/ratings {
-      allow get: if hasRole(event,'organiser');
+    match /club/ratings {
+      allow get: if hasRole('organiser');
+      allow create, update: if publishing() && request.resource.data.week == season().monday &&
+        request.resource.data.revision == season().revision && operation().ratingHash is string;
     }
     match /events/{event}/views/{role} {
-      allow get: if role in ['organiser','staff'] && hasRole(event,role);
+      allow get: if event == 'winter-cup' && role in ['organiser','staff'] && hasRole(role);
     }
     match /events/{event}/entries/{uid} {
-      allow get: if signedIn() && request.auth.uid == uid && hasRole(event,'player');
+      allow get: if event == 'winter-cup' && signedIn() && request.auth.uid == uid && hasRole('player');
     }
     function verified() {
       return signedIn() && request.auth.token.email_verified == true;
     }
     function organiser() {
-      return verified() && hasRole('winter-cup','organiser');
+      return verified() && hasRole('organiser');
     }
     function claim(uid) {
       return verified() && uid == request.auth.uid &&
         get(/databases/$(database)/documents/publicCompetitions/installation).data.ready == false &&
         eligibleOwner(uid,get(/databases/$(database)/documents/internal/setup).data) &&
         getAfter(/databases/$(database)/documents/publicCompetitions/installation).data.ready == true &&
-        getAfter(/databases/$(database)/documents/events/winter-cup/members/$(uid)).data.role == 'organiser' &&
+        getAfter(/databases/$(database)/documents/members/$(uid)).data.role == 'organiser' &&
         !existsAfter(/databases/$(database)/documents/internal/setup);
     }
     function eligibleOwner(uid,config) {
@@ -90,7 +91,8 @@ service cloud.firestore {
     function publishing() {
       return canProcess() && operation().operator == request.auth.uid && operation().at == request.time && operation().revision == season().revision;
     }
-    match /events/winter-cup/members/{uid} {
+    match /members/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
       allow read: if organiser();
       allow create: if verified() && uid == request.auth.uid &&
         request.resource.data.email == request.auth.token.email &&
@@ -106,9 +108,9 @@ service cloud.firestore {
         request.resource.data.role in ['organiser','staff','player'] && operation().action.role == request.resource.data.role &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role']);
     }
-    match /events/winter-cup/handbooks/{edition} {
+    match /handbooks/{edition} {
       allow get: if edition in ['staff','organiser','ratings'] &&
-        (organiser() || (edition == 'staff' && hasRole('winter-cup','staff')));
+        (organiser() || (edition == 'staff' && hasRole('staff')));
     }
     // Every staff member can run any night while a competition is open.
     function staffAction(action) {
@@ -134,7 +136,7 @@ service cloud.firestore {
         event.phase == 'Reconciliation' && entry.monday == week && entry.mySettlement == 'Choose';
     }
     function validRequest(uid,d) {
-      return verified() && request.auth.uid == uid && d.uid == uid && hasRole('winter-cup',d.role) &&
+      return verified() && request.auth.uid == uid && d.uid == uid && hasRole(d.role) &&
         d.keys().hasOnly(['uid','role','id','week','revision','action','pendingAt','at']) &&
         d.id is string && d.id.matches('[a-f0-9-]{36}') && d.week is string && d.week.size() <= 10 &&
         d.revision is int && d.revision >= 0 && d.at == request.time && d.pendingAt == request.time &&
@@ -163,7 +165,7 @@ service cloud.firestore {
       return week + '_' + fixture + '_' + side;
     }
     function warningAfter(key) {
-      return getAfter(/databases/$(database)/documents/events/winter-cup/noShowWarnings/$(key)).data;
+      return getAfter(/databases/$(database)/documents/noShowWarnings/$(key)).data;
     }
     function noShowTransition(prior, next, action) {
       return prior.phase == 'Playing' && prior.current >= 0 && prior.current < 15 &&
@@ -274,20 +276,20 @@ service cloud.firestore {
         change.diff(resource.data).affectedKeys().hasOnly(['correctedBy','correctedAt']) &&
         change.correctedBy == season().lastOperation && change.correctedAt == request.time;
     }
-    match /events/winter-cup/noShowWarnings/{key} {
+    match /noShowWarnings/{key} {
       allow get: if canProcess();
       allow get, list: if organiser() ||
-        (hasRole('winter-cup', 'player') && resource.data.player == request.auth.uid);
+        (hasRole('player') && resource.data.player == request.auth.uid);
       allow create: if publishing() && validNewWarning(key, request.resource.data);
       allow update: if publishing() && validWarningCorrection(key);
     }
     function matchesRequest(id,d) {
       let source=get(/databases/$(database)/documents/requests/$(d.uid)).data;
       return source.id == id && source.action == d.action && source.pendingAt == d.submitted && source.role == d.role &&
-        get(/databases/$(database)/documents/events/winter-cup/members/$(d.uid)).data.role == d.role;
+        get(/databases/$(database)/documents/members/$(d.uid)).data.role == d.role;
     }
-    match /events/winter-cup/settings/community {
-      allow get: if signedIn() && get(/databases/$(database)/documents/events/winter-cup/members/$(request.auth.uid)).data.role in ['player','staff','organiser'];
+    match /club/community {
+      allow get: if signedIn() && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role in ['player','staff','organiser'];
       allow create, update: if organiser() &&
         request.resource.data.keys().hasOnly(['code','revision','updatedAt']) &&
         request.resource.data.code is string &&
@@ -297,13 +299,13 @@ service cloud.firestore {
         request.resource.data.revision == (resource == null ? 1 : resource.data.revision + 1);
     }
     match /events/winter-cup/views/prizes {
-      allow get: if verified() && get(/databases/$(database)/documents/events/winter-cup/members/$(request.auth.uid)).data.role in ['player','staff','organiser'];
+      allow get: if verified() && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role in ['player','staff','organiser'];
       allow create, update: if publishing() && request.resource.data.keys().hasOnly(['pot','monday'])
         && request.resource.data.pot is int && request.resource.data.pot >= 0
         && request.resource.data.pot == season().pot && request.resource.data.monday == season().monday;
     }
-    match /events/winter-cup/views/topTen {
-      allow get: if verified() && get(/databases/$(database)/documents/events/winter-cup/members/$(request.auth.uid)).data.role in ['player','staff','organiser'];
+    match /club/topTen {
+      allow get: if verified() && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role in ['player','staff','organiser'];
       allow create, update: if publishing() && operation().action.kind in ['release','rebuild','finish']
         && request.resource.data.keys().hasOnly(['players','revision']) && request.resource.data.players.size()<=10
         && request.resource.data.revision==season().revision;
@@ -330,13 +332,11 @@ service cloud.firestore {
     }
     match /events/winter-cup/views/{role} {
       allow create, update: if publishing() && (
-        (role in ['staff','organiser'] && request.resource.data.desk.revision == season().revision) ||
-        (role == 'ratings' && request.resource.data.week == season().monday &&
-          request.resource.data.revision == season().revision && operation().ratingHash is string));
+        role in ['staff','organiser'] && request.resource.data.desk.revision == season().revision);
       allow delete: if publishing() && role == 'staff' && season().phase in ['Setup','Complete','Abandoned','Cancelled'];
     }
-    match /events/winter-cup/statements/{uid} {
-      allow get: if (verified() && request.auth.uid == uid && hasRole('winter-cup','player')) || canProcess();
+    match /statements/{uid} {
+      allow get: if (verified() && request.auth.uid == uid && hasRole('player')) || canProcess();
       allow create, update: if publishing() && uid in operation().statements &&
         request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasOnly([season().monday]) &&
         request.resource.data[season().monday].revision == season().revision &&

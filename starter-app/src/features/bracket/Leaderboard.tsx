@@ -12,7 +12,7 @@ import {
   TableRow,
 } from "../../components/ui/table";
 import { useRecord } from "../../app/firebase";
-import { eventId } from "../../app/demo";
+import { topTenPath } from "../../app/paths";
 
 // The shape of the standings data. The server must write the same fields.
 // Anything else makes the card show an error, so a bad write is caught early.
@@ -31,7 +31,7 @@ const standings = z.object({
 // The Top 10 card. In compact mode it links to the full leaderboard page.
 // Shows a message while loading, on error, or before the first tournament ends.
 export function Leaderboard({ compact = false }: { compact?: boolean }) {
-  const state = useRecord("events/" + eventId + "/views/topTen", standings, {
+  const state = useRecord(topTenPath, standings, {
     allowMissing: true,
   });
 

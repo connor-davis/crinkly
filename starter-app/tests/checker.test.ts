@@ -1,5 +1,11 @@
 // Checks the organiser's request handling end to end: rules, receipts, publication checks and recovery.
 import {
+  memberPath,
+  statementPath,
+  ratingsPath,
+  topTenPath,
+} from "../src/app/paths";
+import {
   initializeTestEnvironment,
   assertFails,
 } from "@firebase/rules-unit-testing";
@@ -519,16 +525,14 @@ it("processes authenticated requests in the organiser browser and archives the r
     traffic = undefined;
 
     // The ratings are published automatically. Only the organiser can read them.
-    const autoRatings = await getDocFromServer(
-      doc(db, base + "/views/ratings"),
-    );
+    const autoRatings = await getDocFromServer(doc(db, ratingsPath));
     expect(autoRatings.get("revision")).toBe(revision);
     expect(autoRatings.get("played")).toBe(15);
-    await assertFails(getDocFromServer(doc(staff, base + "/views/ratings")));
-    await assertFails(getDocFromServer(doc(player, base + "/views/ratings")));
+    await assertFails(getDocFromServer(doc(staff, ratingsPath)));
+    await assertFails(getDocFromServer(doc(player, ratingsPath)));
 
     // The player's own statement shows the fee as received.
-    const myStatement = doc(player, base + "/statements/demo-player");
+    const myStatement = doc(player, statementPath("demo-player"));
     const firstFee = (await getDocFromServer(myStatement)).data()![week].fee;
     expect(firstFee).toMatchObject({
       amount: 100,
@@ -536,17 +540,17 @@ it("processes authenticated requests in the organiser browser and archives the r
       receivedAt: expect.any(Number),
     });
     await assertFails(
-      getDocFromServer(doc(staff, base + "/statements/demo-player")),
+      getDocFromServer(doc(staff, statementPath("demo-player"))),
     );
     await assertFails(
-      getDocFromServer(doc(player, base + "/statements/demo-staff")),
+      getDocFromServer(doc(player, statementPath("demo-staff"))),
     );
 
     // Nobody but the processor can write statements.
     await assertFails(setDoc(myStatement, { [week]: { revision } }));
 
     // The top-ten table is empty until the event finishes.
-    const leaders = doc(player, base + "/views/topTen");
+    const leaders = doc(player, topTenPath);
     expect((await getDocFromServer(leaders)).get("players")).toEqual([]);
 
     // Finish the event. The whole pot is the prize.
@@ -570,9 +574,9 @@ it("processes authenticated requests in the organiser browser and archives the r
         ),
       ),
     );
-    expect(
-      (await getDocFromServer(doc(db, base + "/views/ratings"))).get("played"),
-    ).toBe(15);
+    expect((await getDocFromServer(doc(db, ratingsPath))).get("played")).toBe(
+      15,
+    );
 
     // The top-ten table has one champion with one title.
     const table = (await getDocFromServer(leaders)).get("players");
@@ -584,7 +588,7 @@ it("processes authenticated requests in the organiser browser and archives the r
       getDocFromServer(
         doc(
           env.unauthenticatedContext().firestore() as unknown as Firestore,
-          base + "/views/topTen",
+          topTenPath,
         ),
       ),
     );
@@ -618,7 +622,7 @@ it("processes authenticated requests in the organiser browser and archives the r
       for (const peer of peers)
         await ctx
           .firestore()
-          .doc(base + "/members/" + peer.id)
+          .doc(memberPath(peer.id))
           .set({ role: "player", email: peer.id + "@example.test" });
     });
 
@@ -826,11 +830,7 @@ it("processes authenticated requests in the organiser browser and archives the r
           { fingerprint: "mismatch" },
           "could not be verified",
         ],
-        [
-          base + "/members/" + to.id,
-          { role: "staff" },
-          "could not be verified",
-        ],
+        [memberPath(to.id), { role: "staff" }, "could not be verified"],
         [
           "advanceReceipts/" + (await digest("SC-910")),
           { player: from.id },
@@ -1165,7 +1165,7 @@ it("processes authenticated requests in the organiser browser and archives the r
         "operations",
         "advanceReceipts",
         base + "/views",
-        base + "/statements",
+        "statements",
         "history",
         base + "/weeks/2027-02-08/audit",
         base + "/weeks/2027-02-22/audit",
@@ -1174,13 +1174,13 @@ it("processes authenticated requests in the organiser browser and archives the r
         await Promise.all(docs.docs.map((d) => d.ref.delete()));
       }
       for (const id of ["test-river", "test-lake", "test-hill"]) {
-        await sys.doc(base + "/members/" + id).delete();
+        await sys.doc(memberPath(id)).delete();
         await sys.doc(base + "/entries/" + id).delete();
       }
       await sys.doc("internal/season").delete();
-      await sys.doc(base + "/views/topTen").delete();
+      await sys.doc(topTenPath).delete();
       await sys.doc(base + "/views/prizes").delete();
-      await sys.doc(base + "/views/ratings").delete();
+      await sys.doc(ratingsPath).delete();
 
       // Put back the starting public data.
       for (const old of [seeded, ...previous])

@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { Banknote, ReceiptText, Trophy } from "lucide-react";
 import { Card } from "../../components/ui/card";
 import { useRecord } from "../../app/firebase";
-import { base } from "../../processor/requests";
+import { statementPath } from "../../app/paths";
 import { statements } from "../../domain/statements";
 import { weekDates } from "../../domain/week";
 
@@ -39,7 +39,7 @@ export function PlayerReceipts({
   credit: boolean;
 }) {
   // Load this player's statement; stop early with a clear message if it is not ready.
-  const record = useRecord(base + "/statements/" + uid, statements, {
+  const record = useRecord(statementPath(uid), statements, {
     allowMissing: true,
   });
   if (!record) return <p role="status">Loading your receipts…</p>;

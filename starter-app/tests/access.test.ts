@@ -1,5 +1,11 @@
 // Checks the Firestore indexes and the access rules for each kind of user.
 import {
+  memberPath,
+  handbookPath,
+  communityPath,
+  ratingsPath,
+} from "../src/app/paths";
+import {
   initializeTestEnvironment,
   assertFails,
   assertSucceeds,
@@ -45,7 +51,7 @@ it("keeps indexes for the queue, audit, officials and completed history", () => 
     "history",
     "views",
     "members",
-    "settings",
+    "club",
     "requests",
     "audit",
   ]) {
@@ -113,7 +119,7 @@ it("limits public reads, isolates duties and prevents official client writes", a
     const applicant = env
       .authenticatedContext("age-check", { email, email_verified: true })
       .firestore();
-    const grant = doc(applicant, "events/" + eventId + "/members/age-check");
+    const grant = doc(applicant, memberPath("age-check"));
 
     // An applicant cannot grant themselves membership without confirming they are an adult.
     await assertFails(setDoc(grant, { email, role: "player" }));
@@ -140,7 +146,7 @@ it("limits public reads, isolates duties and prevents official client writes", a
         publicOpen: Timestamp.fromMillis(2),
         close: Timestamp.fromMillis(4102444800000),
       });
-      await setDoc(doc(db, "events/race/members/demo-player"), {
+      await setDoc(doc(db, memberPath("demo-player")), {
         role: "player",
         priorOverflow: false,
       });
@@ -176,12 +182,11 @@ it("limits public reads, isolates duties and prevents official client writes", a
     // Paths for the public board and this event's private pages.
     const board = "publicCompetitions/" + eventId;
     const base = "events/" + eventId;
-    const books = base + "/handbooks/";
 
     // Handbooks: only the organiser and staff (staff edition) can read them. Nobody can write.
     for (const edition of ["staff", "organiser", "ratings"]) {
       for (const client of [guest, player, staff, organiser]) {
-        const ref = doc(client, books + edition);
+        const ref = doc(client, handbookPath(edition));
         if (client === organiser || (client === staff && edition === "staff"))
           expect((await assertSucceeds(getDoc(ref))).get("edition")).toBe(
             edition,
@@ -194,7 +199,7 @@ it("limits public reads, isolates duties and prevents official client writes", a
     }
 
     // The community invite code: only the organiser can set it, and only to a valid code.
-    const community = base + "/settings/community";
+    const community = communityPath;
     await assertFails(getDoc(doc(guest, community)));
     await assertFails(
       setDoc(doc(player, community), {
@@ -232,10 +237,7 @@ it("limits public reads, isolates duties and prevents official client writes", a
     await assertSucceeds(read(organiser, base + "/views/organiser"));
 
     // Ratings and audit records: only the organiser can read them, and nobody can write.
-    for (const path of [
-      base + "/views/ratings",
-      base + "/weeks/week/audit/id",
-    ]) {
+    for (const path of [ratingsPath, base + "/weeks/week/audit/id"]) {
       await assertSucceeds(read(organiser, path));
       for (const client of [guest, player, staff])
         await assertFails(read(client, path));
@@ -245,7 +247,7 @@ it("limits public reads, isolates duties and prevents official client writes", a
     // Nobody can change memberships or the board, or read confidential ratings.
     for (const client of [guest, player, staff, organiser]) {
       await assertFails(
-        setDoc(doc(client, base + "/members/demo-player"), {
+        setDoc(doc(client, memberPath("demo-player")), {
           role: "organiser",
         }),
       );

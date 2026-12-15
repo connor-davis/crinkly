@@ -51,9 +51,13 @@ function backupAccess(source: string) {
     match /operations/{id} { allow list: if backupPage(); }
     match /history/{id} { allow list: if backupPage(); }
     match /advanceReceipts/{id} { allow list: if backupPage(); }
+    match /members/{id} { allow list: if backupPage(); }
+    match /statements/{id} { allow list: if backupPage(); }
+    match /noShowWarnings/{id} { allow list: if backupPage(); }
+    match /handbooks/{id} { allow list: if backupPage(); }
+    match /club/{id} { allow list: if backupPage(); }
     match /events/winter-cup/{collectionId}/{id} {
-      allow list: if collectionId in ['members','settings','applications','entries',
-        'handbooks','views','duties','noShowWarnings','statements'] && backupPage();
+      allow list: if collectionId in ['applications','entries','views','duties'] && backupPage();
     }
     match /events/winter-cup/weeks/{week}/audit/{id} { allow list: if backupPage(); }
 ` + anchor,
@@ -91,9 +95,9 @@ function processor(source: string, audiences: string) {
     match /history/{week} {
       allow list: if canProcess() && resource.data.phase in ['Complete','Abandoned'];
     }
-    match /events/winter-cup/members/{uid} { allow get: if canProcess(); }
+    match /members/{uid} { allow get: if canProcess(); }
     match /events/winter-cup/weeks/{week}/audit/{id} { allow get: if canProcess(); }
     match /events/winter-cup/views/prizes { allow get: if canProcess(); }
-    match /events/winter-cup/views/ratings { allow get: if canProcess(); }`,
+    match /club/ratings { allow get: if canProcess(); }`,
   );
 }

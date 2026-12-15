@@ -34,21 +34,21 @@ it("uses bounded read access and restores a typed encrypted snapshot to an empty
       "internal/season": { monday: "2027-01-11", revision: 1, pot: 100 },
       "publicCompetitions/installation": { ready: true, published: true },
       "publicCompetitions/winter-cup": { published: true, phase: "Playing" },
-      "events/winter-cup/members/owner": { role: "organiser" },
-      "events/winter-cup/members/staff": { role: "staff" },
-      "events/winter-cup/members/entrant": { role: "player" },
-      "events/winter-cup/statements/entrant": {
+      "members/owner": { role: "organiser" },
+      "members/staff": { role: "staff" },
+      "members/entrant": { role: "player" },
+      "statements/entrant": {
         "2027-01-11": {
           revision: 1,
           fee: { reference: "RECEIPT-TEST", amount: 100 },
         },
       },
-      "events/winter-cup/handbooks/staff": { edition: "staff" },
-      "events/winter-cup/handbooks/organiser": { edition: "organiser" },
-      "events/winter-cup/views/ratings": {
+      "handbooks/staff": { edition: "staff" },
+      "handbooks/organiser": { edition: "organiser" },
+      "club/ratings": {
         players: [{ rating: 1514.22, frames: 5 }],
       },
-      "events/winter-cup/settings/community": { value: "synthetic invite" },
+      "club/community": { value: "synthetic invite" },
       "operations/op": {
         week: "2027-01-11",
         at: new Date("2027-01-11T18:00:00.000Z"),
@@ -90,12 +90,9 @@ it("uses bounded read access and restores a typed encrypted snapshot to an empty
         .firestore();
 
       // Reads are capped at 40 documents. Writes are refused.
-      const members = "events/winter-cup/members";
+      const members = "members";
       expect((await db.collection(members).limit(40).get()).size).toBe(3);
-      expect(
-        (await db.collection("events/winter-cup/statements").limit(40).get())
-          .size,
-      ).toBe(1);
+      expect((await db.collection("statements").limit(40).get()).size).toBe(1);
 
       // The backup account cannot change anything.
       await assertFails(db.doc("internal/season").update({ pot: 0 }));
@@ -149,7 +146,7 @@ it("uses bounded read access and restores a typed encrypted snapshot to an empty
 
       // An older backup has no statement counts. It fails until they are removed.
       const legacy = structuredClone(data);
-      delete legacy.counts["events/winter-cup/statements"];
+      delete legacy.counts["statements"];
       expect(() => validate(legacy)).toThrow();
       legacy.documents = legacy.documents.filter(
         (d) => !d.name.includes("/statements/"),

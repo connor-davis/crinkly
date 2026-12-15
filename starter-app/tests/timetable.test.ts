@@ -1,4 +1,11 @@
 // Checks the standalone queue worker: its rules, its timing, its reserves and its restarts.
+import {
+  membersPath,
+  memberPath,
+  warningsPath,
+  handbookPath,
+  communityPath,
+} from "../src/app/paths";
 import { fork } from "node:child_process";
 import { on, once } from "node:events";
 import { randomUUID } from "node:crypto";
@@ -105,7 +112,7 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
         event: "winter-cup",
       });
       for (const uid of [owner, "assistant", ...players])
-        batch.set(seed.doc(base + "/members/" + uid), {
+        batch.set(seed.doc(memberPath(uid)), {
           role: role(uid),
           email: uid + "@example.test",
         });
@@ -121,15 +128,13 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
       })
       .firestore();
     expect(
-      (
-        await getDocFromServer(doc(db, base + "/members/queue-worker"))
-      ).exists(),
+      (await getDocFromServer(doc(db, memberPath("queue-worker")))).exists(),
     ).toBe(false);
 
     // The worker cannot read members, settings or handbooks, or switch itself off.
-    await assertFails(machine.collection(base + "/members").get());
-    await assertFails(machine.doc(base + "/settings/community").get());
-    await assertFails(machine.doc(base + "/handbooks/organiser").get());
+    await assertFails(machine.collection(membersPath).get());
+    await assertFails(machine.doc(communityPath).get());
+    await assertFails(machine.doc(handbookPath("organiser")).get());
     await assertFails(
       machine.doc("internal/processor").update({ enabled: false }),
     );
@@ -216,9 +221,7 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
     expect(assigned).toEqual({ revision: ++revision });
     peakKiB = Math.max(peakKiB, await agent!.next());
     expect(
-      (await getDocFromServer(doc(db, base + "/members/assistant"))).get(
-        "role",
-      ),
+      (await getDocFromServer(doc(db, memberPath("assistant")))).get("role"),
     ).toBe("staff");
 
     // The audit record names the organiser who made the change.
@@ -435,7 +438,7 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
 
     // The no-show warning for side b in fixture two.
     const key = c.monday + "_Q2_b";
-    const path = base + "/noShowWarnings/" + key;
+    const path = warningsPath + "/" + key;
 
     // Helper: read the warning from the server.
     const warning = () => getDocFromServer(doc(db, path));
@@ -473,7 +476,7 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
     expect(
       (
         await warningReader
-          .collection(base + "/noShowWarnings")
+          .collection(warningsPath)
           .where("player", "==", absentUid)
           .get()
       ).size,

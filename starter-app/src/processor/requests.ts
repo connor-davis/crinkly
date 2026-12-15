@@ -10,6 +10,7 @@ import {
 import { z } from "zod";
 import { action } from "../domain/desk";
 import { eventId, roles } from "../app/demo";
+import { memberPath } from "../app/paths";
 
 // The path prefix for all tournament records in the database.
 export const base = "events/" + eventId;
@@ -42,7 +43,7 @@ export async function enrol(
   // Refuse a player who has not confirmed their age.
   if (!setup && !adult)
     throw Error("Players must confirm they are at least 18.");
-  const member = doc(db, base + "/members/" + uid);
+  const member = doc(db, memberPath(uid));
 
   // Save the member in one transaction. Setup and normal sign-up follow different rules.
   await runTransaction(db, async (tx) => {
@@ -86,7 +87,7 @@ export async function submit(db: Firestore, uid: string, payload: unknown) {
 
   // Write the request in one transaction. The same id with the same content is accepted again.
   await runTransaction(db, async (tx) => {
-    const member = await tx.get(doc(db, base + "/members/" + uid));
+    const member = await tx.get(doc(db, memberPath(uid)));
     const existing = await tx.get(ref);
     const role = z.enum(roles).parse(member.get("role"));
     if (existing.get("id") === cmd.id) {
