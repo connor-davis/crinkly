@@ -61,8 +61,9 @@ export function PlayerReceipts({
     (total, [, row]) => total + (row.award?.amount ?? 0),
     0,
   );
+  // One column with the same gap as other pages, so the cards never touch.
   return (
-    <>
+    <div className="grid gap-[18px]">
       <Card className="settingPanel">
         <div className="deskNumber">
           <Trophy aria-hidden />
@@ -141,6 +142,6 @@ export function PlayerReceipts({
           ))}
         </div>
       )}
-    </>
+    </div>
   );
 }
