@@ -45,6 +45,19 @@ it("uses bounded read access and restores a typed encrypted snapshot to an empty
       "members/owner": { role: "organiser" },
       "members/staff": { role: "staff" },
       "members/entrant": { role: "player" },
+
+      // A removed member is exactly a role, an erased flag and a time. The audit record holds no personal details.
+      "members/gone": {
+        role: "player",
+        erased: true,
+        erasedAt: new Date("2027-01-12T10:00:00.000Z"),
+      },
+      "erasureAudit/op": {
+        uid: "gone",
+        operator: "owner",
+        operation: "op",
+        counts: { states: 2 },
+      },
       "statements/entrant": {
         [live]: {
           revision: 1,
@@ -107,7 +120,7 @@ it("uses bounded read access and restores a typed encrypted snapshot to an empty
 
       // Reads are capped at 40 documents. Writes are refused.
       const members = "members";
-      expect((await db.collection(members).limit(40).get()).size).toBe(3);
+      expect((await db.collection(members).limit(40).get()).size).toBe(4);
       expect((await db.collection("statements").limit(40).get()).size).toBe(1);
 
       // Tournament states, archives and per-tournament records are covered too.
@@ -120,6 +133,7 @@ it("uses bounded read access and restores a typed encrypted snapshot to an empty
         ["events/" + live + "/views", 1],
         ["events/" + live + "/weeks/2027-01-11/audit", 1],
         ["clubAudit", 1],
+        ["erasureAudit", 1],
       ] as const)
         expect((await db.collection(path).limit(40).get()).size).toBe(size);
 
@@ -190,6 +204,30 @@ it("uses bounded read access and restores a typed encrypted snapshot to an empty
       const restored = unseal(sealed, Buffer.from(keys.privateKey));
       await rehearse(restored);
       expect(restored).toEqual(data);
+
+      // A removed member that still holds an email is not a valid backup.
+      const leaky = structuredClone(restored);
+      const gone = leaky.documents.find((d) =>
+        d.name.endsWith("/members/gone"),
+      )!;
+      gone.fields!.email = { stringValue: "left@example.test" };
+      expect(() => validate(leaky)).toThrow();
+
+      // The erased marker is accepted only on a removed member's receipt.
+      const marked = (uid: string) => {
+        const copy = structuredClone(restored);
+        const op = copy.documents.find((d) =>
+          d.name.endsWith("/operations/op"),
+        )!;
+        op.fields = {
+          ...op.fields,
+          uid: { stringValue: uid },
+          fingerprint: { stringValue: "erased" },
+        };
+        return copy;
+      };
+      validate(marked("gone"));
+      expect(() => validate(marked("entrant"))).toThrow();
 
       // A single changed byte must stop the backup from opening.
       sealed[sealed.length - 19] ^= 1;

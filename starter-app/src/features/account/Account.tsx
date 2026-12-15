@@ -27,10 +27,17 @@ import { auth, hosted, ownerTrial } from "../../app/firebase";
 import { call } from "../../app/api";
 import { type Role } from "../../app/demo";
 import { areas } from "../../app/model";
+import { RemoveDetails } from "./RemoveDetails";
 import "./account.css";
 
 // The public name and photo shown for a signed-in person.
-export type Profile = { name?: string; picture?: string };
+export type Profile = {
+  name?: string;
+  picture?: string;
+  // True once the player has asked to be removed, and while a confirmed removal runs.
+  erasureRequested?: boolean;
+  erasing?: boolean;
+};
 
 // Shows the avatar, name and email of the signed-in user.
 // Falls back to the part of the email before the @ when no name is set.
@@ -523,6 +530,9 @@ export function Account({
             <a href="/terms-of-use">Terms of use</a>
           </div>
         </Card>
+        {user && profile && !setup && !ownerTrial && (
+          <RemoveDetails profile={profile} />
+        )}
       </div>
     </div>
   );

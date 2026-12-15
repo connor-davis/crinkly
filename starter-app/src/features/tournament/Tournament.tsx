@@ -20,7 +20,7 @@ import { auth, timed, live, useRecord, usesWorker } from "../../app/firebase";
 import { z } from "zod";
 import { PlayerReceipts } from "./PlayerReceipts";
 import { tools } from "./TournamentSettings";
-import { Member } from "./MemberRow";
+import { Member, Removals } from "./MemberRow";
 import { Entry } from "./PlayerEntry";
 import { Stage } from "./Stage";
 import { TournamentList } from "./TournamentList";
@@ -283,16 +283,23 @@ export function Tournament({
               />
             </>
           ) : users ? (
-            <Card className="settingPanel">
-              {d.members?.map((item) => (
-                <Member
-                  key={item.id + item.role}
-                  item={item}
-                  own={uid === item.id}
-                  send={send}
-                />
-              ))}
-            </Card>
+            <div className="settingsStack">
+              <Removals
+                members={d.members ?? []}
+                send={send}
+                busy={busy || queued}
+              />
+              <Card className="settingPanel">
+                {d.members?.map((item) => (
+                  <Member
+                    key={item.id + item.role}
+                    item={item}
+                    own={uid === item.id}
+                    send={send}
+                  />
+                ))}
+              </Card>
+            </div>
           ) : (
             <>
               <Card className="settingPanel">

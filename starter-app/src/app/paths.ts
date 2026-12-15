@@ -43,3 +43,9 @@ export const controlPath = "club/control";
 
 // The audit record of one club-wide operation, such as a role change.
 export const clubAuditPath = (id: string) => "clubAudit/" + id;
+
+// The record of the one removal that is running now. It names the person and the operation that began it.
+export const erasurePath = "club/erasure";
+
+// The audit record of one finished removal. It holds no personal details.
+export const erasureAuditPath = (id: string) => "erasureAudit/" + id;

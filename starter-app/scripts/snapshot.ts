@@ -33,6 +33,7 @@ const collections = [
   "handbooks",
   "club",
   "clubAudit",
+  "erasureAudit",
 ];
 
 // Builds the path of one collection kept for a tournament.
@@ -103,6 +104,8 @@ export function validate(data: Snapshot) {
   );
   const expected = new Set<string>();
   let organiser = false;
+  const erased = new Set<string>();
+  const marked: string[] = [];
 
   // Goes through every document and checks its path and parent collection.
   for (const d of data.documents) {
@@ -131,7 +134,26 @@ export function validate(data: Snapshot) {
     }
     if (parent === membersPath && d.fields?.role?.stringValue === "organiser")
       organiser = true;
+
+    if (parent === membersPath && d.fields?.erased?.booleanValue)
+      erased.add(id);
+    if (
+      parent === "operations" &&
+      d.fields?.fingerprint?.stringValue === "erased"
+    )
+      marked.push(d.fields.uid?.stringValue ?? "");
+
+    // A removed member is exactly a role, an erased flag and a time. Anything more means a trace was left.
+    if (parent === membersPath && d.fields?.erased?.booleanValue)
+      assert.deepEqual(Object.keys(d.fields).sort(), [
+        "erased",
+        "erasedAt",
+        "role",
+      ]);
   }
+
+  // Only a removed member's receipts may carry the erased marker. Any other tampered fingerprint is refused.
+  for (const uid of marked) assert(erased.has(uid));
 
   // Checks the required records exist: an organiser, the installation record and both handbooks.
   assert(organiser && paths.has("publicCompetitions/installation"));

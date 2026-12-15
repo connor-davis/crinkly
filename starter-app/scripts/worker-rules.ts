@@ -46,6 +46,7 @@ function backupAccess(source: string) {
     }
     match /tournaments/{id} { allow list: if backupPage(); }
     match /clubAudit/{id} { allow list: if backupPage(); }
+    match /erasureAudit/{id} { allow list: if backupPage(); }
     match /publicCompetitions/{id} { allow list: if backupPage(); }
     match /registrationWindows/{id} { allow list: if backupPage(); }
     match /requests/{id} { allow list: if backupPage(); }

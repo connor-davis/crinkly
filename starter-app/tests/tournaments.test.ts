@@ -1,7 +1,12 @@
 // Tests the pure rules for sharing dates between tournaments and for POPIA erasure.
 import { describe, expect, it } from "vitest";
 import { apply, blank, type State } from "../src/domain/competition";
-import { forget, formerPlayer } from "../src/domain/erasure";
+import {
+  erasureBlock,
+  forget,
+  formerPlayer,
+  scrubbed,
+} from "../src/domain/erasure";
 import {
   blocker,
   sharesDates,
@@ -277,5 +282,64 @@ describe("erasure", () => {
     const before = state();
     forget(before, "u1");
     expect(before.entries[0].name).toBe("Al Smith");
+  });
+
+  it("replaces the name in name-keyed maps and the email wherever it appears", () => {
+    const before = { ...state(), attendance: { "Al Smith": true } };
+    expect(forget(before, "u1").attendance).toEqual({ [formerPlayer]: true });
+    const swapped = scrubbed(
+      { actor: "Al.Smith@Example.test", note: "al smith left" },
+      { names: ["Al Smith"], email: "al.smith@example.test" },
+    );
+    expect(swapped.value).toEqual({
+      actor: formerPlayer,
+      note: formerPlayer + " left",
+    });
+    expect(swapped.changed).toBe(true);
+  });
+
+  it("gives a second removed player a different label, so names stay unique", () => {
+    const first = forget(state(), "u1");
+    const second = forget(first, "u2");
+    expect(second.entries.map((e) => e.name)).toEqual([
+      formerPlayer,
+      formerPlayer + " 2",
+    ]);
+  });
+
+  it("blocks removal while entered, owed money or holding a credit", () => {
+    const ledger = (extra: object, phase = "Complete") => ({
+      name: "Cup",
+      phase,
+      entries: [{ player: "u1" }],
+      ...extra,
+    });
+    expect(erasureBlock("u1", [ledger({}, "Playing")], [])).toMatch(
+      /still entered in Cup/,
+    );
+    expect(
+      erasureBlock(
+        "u1",
+        [],
+        [ledger({ payments: [{ player: "u1", state: "Refund due" }] })],
+      ),
+    ).toMatch(/payment still to settle/);
+    expect(
+      erasureBlock(
+        "u1",
+        [],
+        [ledger({ payments: [{ player: "u1", state: "Choice due" }] })],
+      ),
+    ).toMatch(/payment still to settle/);
+    expect(
+      erasureBlock("u1", [], [ledger({ credits: [{ player: "u1" }] })]),
+    ).toMatch(/unused entry credit/);
+    expect(
+      erasureBlock(
+        "u1",
+        [],
+        [ledger({ payments: [{ player: "u1", state: "Received" }] })],
+      ),
+    ).toBeUndefined();
   });
 });

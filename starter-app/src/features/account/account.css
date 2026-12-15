@@ -75,6 +75,15 @@
   margin: 6px 0 24px;
 }
 
+/* A stack of panels on one page, with the same 18px gap so cards never touch. */
+.settingsStack {
+  display: grid;
+  gap: 18px;
+}
+.removalRow {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 /* Settings grid and panels: two columns of cards that stack on small screens. */
 .settingsGrid {
   display: grid;

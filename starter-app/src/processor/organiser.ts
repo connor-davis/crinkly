@@ -31,6 +31,7 @@ import {
   registrationPath,
   controlPath,
   clubAuditPath,
+  erasurePath,
 } from "../app/paths";
 import { deskView, ratingReport, clubActions } from "../domain/desk";
 import { finished, finishedPhases, tournamentId } from "../domain/tournaments";
@@ -47,6 +48,8 @@ import {
   type State,
 } from "../domain/competition";
 import { calendar } from "../domain/calendar";
+import { erasedFingerprint, erasureBlock } from "../domain/erasure";
+import { runErasure } from "./erasure";
 import { rebuild, topTen } from "../domain/standings";
 import { operationsView } from "../domain/operations";
 import {
@@ -246,10 +249,48 @@ export function supervise(
     },
   );
 
-  // Returned to the caller. Calling it stops the queue and the listener.
+  // A confirmed removal is a job that runs in batches. This starts it, and resumes it after a restart.
+  // It runs between requests, never in parallel with them.
+  let wiping = false;
+  const watchRemoval = onSnapshot(
+    doc(db, erasurePath),
+    { includeMetadataChanges: true },
+    (snap) => {
+      if (
+        snap.metadata.hasPendingWrites ||
+        snap.metadata.fromCache ||
+        !snap.exists() ||
+        wiping
+      )
+        return;
+      wiping = true;
+      chain = chain
+        .then(async () => {
+          if (!stopped && !paused) await runErasure(db);
+        })
+        .catch((err) => {
+          if (stopped) return;
+          paused = true;
+          onError(
+            limited(err)
+              ? quotaPause
+              : "The removal stopped: " +
+                  (err instanceof Error ? err.message : "unknown error") +
+                  " It resumes when the queue reconnects.",
+          );
+        })
+        .finally(() => {
+          wiping = false;
+        });
+    },
+    () => {},
+  );
+
+  // Returned to the caller. Calling it stops the queue and the listeners.
   return () => {
     stopped = true;
     stop();
+    watchRemoval();
   };
 }
 
@@ -700,7 +741,10 @@ export async function processRequest(
       // The other tournaments that have not finished. A new tournament must not clash with them,
       // a role change must not touch their players, and ratings follow their live frames.
       const others =
-        a.kind === "create" || a.kind === "role" || ratings
+        a.kind === "create" ||
+        a.kind === "role" ||
+        a.kind === "forget" ||
+        ratings
           ? (
               await Promise.all(
                 (await liveIds(db))
@@ -736,11 +780,59 @@ export async function processRequest(
         // Each one moves the club revision forward by one.
         const revision = (club.get("revision") ?? 0) + 1;
 
-        // A role change needs the target member to exist and to be changing role.
+        // A role change or a removal needs the target member to exist.
         const person =
-          a.kind === "role" ? await tx.get(member(a.target)) : undefined;
+          a.kind === "role" || a.kind === "forget"
+            ? await tx.get(member(a.target))
+            : undefined;
         if (a.kind === "role")
           requireState(person?.exists() && person.get("role") !== a.role);
+
+        // A player's own removal request changes only their own profile.
+        if (a.kind === "forgetRequest")
+          requireState(
+            !grant.get("erasureRequested") && !grant.get("erasing"),
+            "Your removal request is already waiting for an organiser.",
+          );
+        if (a.kind === "forgetCancel")
+          requireState(
+            grant.get("erasureRequested") === true && !grant.get("erasing"),
+            grant.get("erasing")
+              ? "The removal has started and can no longer be cancelled."
+              : "There is no removal request to cancel.",
+          );
+
+        // An organiser may confirm a removal only when it is safe, and only one runs at a time.
+        if (a.kind === "forget") {
+          requireState(
+            person?.exists() && person.get("role") === "player",
+            "Only a player's details can be removed. Change an organiser or staff member to a player first.",
+          );
+          requireState(
+            person.get("erasureRequested") === true &&
+              !person.get("erasing") &&
+              !person.get("erased"),
+            "This player has not asked to be removed, or the removal has already started.",
+          );
+          const theirs = await tx.get(doc(db, "requests/" + a.target));
+          requireState(
+            !theirs.get("pendingAt"),
+            "This player has a request still waiting. Try again once it is handled.",
+          );
+          const running = await tx.get(doc(db, erasurePath));
+          requireState(
+            !running.exists(),
+            "Another removal is still running. Wait for it to finish.",
+          );
+          const history = (await getDocsFromServer(collection(db, "history")))
+            .docs;
+          const reason = erasureBlock(
+            a.target,
+            others,
+            history.map((d) => d.data() as State),
+          );
+          requireState(!reason, reason);
+        }
 
         // Warnings are prepared now and written in this same transaction.
         const warnings = await prepareWarnings(
@@ -755,13 +847,35 @@ export async function processRequest(
         const line =
           (a.kind === "role"
             ? "Role changed · " + a.role + " · " + person?.get("email")
-            : "No-show warning corrected") +
+            : a.kind === "forgetRequest"
+              ? "Removal requested"
+              : a.kind === "forgetCancel"
+                ? "Removal request cancelled"
+                : a.kind === "forget"
+                  ? "Removal confirmed"
+                  : "No-show warning corrected") +
           " · #" +
           revision;
 
         // No domain decisions beyond this point. The entire publication is atomic.
         warnings.write();
         if (a.kind === "role") tx.update(member(a.target), { role: a.role });
+        if (a.kind === "forgetRequest")
+          tx.update(member(uid), { erasureRequested: true });
+        if (a.kind === "forgetCancel")
+          tx.update(member(uid), { erasureRequested: deleteField() });
+        if (a.kind === "forget") {
+          // The member is marked first. The worker then wipes in batches and finishes the job.
+          tx.update(member(a.target), { erasing: true });
+          tx.set(doc(db, erasurePath), {
+            target: a.target,
+            operation: id,
+            operator,
+            at: serverTimestamp(),
+            stage: 1,
+            counts: {},
+          });
+        }
         tx.set(control, { lastOperation: id, revision });
         tx.set(doc(db, clubAuditPath(id)), {
           description: line,
@@ -909,6 +1023,9 @@ export async function processRequest(
             : "",
         recheck: "Arrival corrected",
         correctWarning: "No-show warning corrected",
+        forgetRequest: "Removal requested",
+        forgetCancel: "Removal request cancelled",
+        forget: "Removal confirmed",
         attendance:
           a.kind === "attendance" && a.cashReceived
             ? "R100 received and arrival recorded"
@@ -1275,11 +1392,19 @@ export async function checkPublication(
     const current = event?.exists() ? (event.data() as State) : undefined;
     const revision = expected[1] ?? saved.get("revision");
 
+    // A removed player's receipts carry the marker instead of a fingerprint. Only an erased member may.
+    const marked = saved.get("fingerprint") === erasedFingerprint;
+    const owner = marked
+      ? await tx.get(doc(db, memberPath(saved.get("uid"))))
+      : undefined;
+
     // The receipt must match this revision and fingerprint.
     requireState(
       saved.get("revision") === revision &&
         typeof saved.get("fingerprint") === "string" &&
-        (!expected.length || saved.get("fingerprint") === expected[2]) &&
+        (marked
+          ? owner?.get("erased") === true
+          : !expected.length || saved.get("fingerprint") === expected[2]) &&
         (tid
           ? current?.revision !== revision || event?.get("lastOperation") === id
           : club.get("revision") !== revision ||

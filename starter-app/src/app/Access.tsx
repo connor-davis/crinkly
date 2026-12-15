@@ -95,6 +95,9 @@ export function Access() {
       role: Role;
       name?: string;
       picture?: string;
+      requested?: boolean;
+      erasing?: boolean;
+      erased?: boolean;
     }[];
   }>();
 
@@ -123,6 +126,9 @@ export function Access() {
             name: m.get("name") || "",
             picture: path === "/organiser/users" ? m.get("picture") || "" : "",
             email: m.get("email") ?? m.id,
+            requested: m.get("erasureRequested") === true,
+            erasing: m.get("erasing") === true,
+            erased: m.get("erased") === true,
           })),
         });
       },

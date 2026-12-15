@@ -182,6 +182,24 @@ export function apply(
 
   const admin = role === "organiser";
 
+  // A player asks to be removed, or takes the request back. Nothing in the tournament changes.
+  if (a.kind === "forgetRequest" || a.kind === "forgetCancel") {
+    requireState(
+      role === "player",
+      "Only a player can ask for their own details to be removed.",
+    );
+    return s;
+  }
+
+  // An organiser confirms a removal. They can never confirm their own.
+  if (a.kind === "forget") {
+    requireState(
+      admin && uid !== a.target,
+      "Another organiser must confirm this removal.",
+    );
+    return s;
+  }
+
   // Correcting a warning only needs the organiser role. The state itself does not change here.
   if (a.kind === "correctWarning") {
     requireState(admin, "Only organisers can correct a warning.");

@@ -22,7 +22,14 @@ export const playerName = z
 export const tournamentName = z.string().trim().min(2).max(40);
 
 // The actions that belong to the whole club, not to one tournament. Their requests carry no tournament.
-export const clubActions = ["role", "correctWarning", "create"] as const;
+export const clubActions = [
+  "role",
+  "correctWarning",
+  "create",
+  "forgetRequest",
+  "forgetCancel",
+  "forget",
+] as const;
 
 // A seat number from 0 to 15. There are sixteen seats in the draw.
 const seatNumber = z.int().min(0).max(15);
@@ -50,6 +57,14 @@ export const abnormalReasons = [
 export const action = z.discriminatedUnion("kind", [
   // Warning corrections, then role changes.
   correctWarningAction,
+
+  // POPIA removal: a player asks, the player may cancel, and an organiser confirms.
+  z.strictObject({ kind: z.literal("forgetRequest") }),
+  z.strictObject({ kind: z.literal("forgetCancel") }),
+  z.strictObject({
+    kind: z.literal("forget"),
+    target: z.string().regex(/^[\w-]{1,128}$/),
+  }),
   z.strictObject({
     kind: z.literal("role"),
     target: z.string().regex(/^[\w-]{1,128}$/),
@@ -244,6 +259,11 @@ export const deskView = z.object({
         role: z.enum(roles),
         name: z.string().optional(),
         picture: z.string().optional(),
+        // True when the player has asked to be removed and no organiser has confirmed yet.
+        requested: z.boolean().optional(),
+        // True while a confirmed removal is running, and once it is done.
+        erasing: z.boolean().optional(),
+        erased: z.boolean().optional(),
       }),
     )
     .optional(),

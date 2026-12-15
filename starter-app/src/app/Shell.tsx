@@ -6,6 +6,7 @@ import { Access } from "./Access";
 import { Week, weekDates } from "../domain/week";
 import { PublicView } from "../domain/week";
 import { Account, AccountLinks } from "../features/account/Account";
+import { Removed } from "../features/account/Removed";
 import { CommunityAction } from "../features/tournament/Community";
 import { installation } from "../domain/desk";
 import {
@@ -66,6 +67,9 @@ const membership = z.object({
   role: z.enum(roles),
   name: z.string().optional(),
   picture: z.string().optional(),
+  erasureRequested: z.boolean().optional(),
+  erasing: z.boolean().optional(),
+  erased: z.boolean().optional(),
 });
 
 // Links in the side navigation and mobile menu: path, label, and icon.
@@ -282,6 +286,14 @@ export function Shell() {
         {install?.error && connected
           ? "Unable to load setup. Check your connection."
           : "Opening Crinkly…"}
+      </div>
+    );
+
+  // A person whose details are being, or have been, removed sees only that, and can no longer use the app.
+  if (uid && (grant?.value?.erased || grant?.value?.erasing))
+    return (
+      <div className="authScene">
+        <Removed done={!!grant.value.erased} />
       </div>
     );
 

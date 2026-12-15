@@ -1056,6 +1056,95 @@ test("account verification, profile and role management", async ({
   }
 });
 
+test("a player asks to remove their details, an organiser confirms, and the player sees the removed screen", async ({
+  page,
+  browser,
+}, info) => {
+  test.setTimeout(120000);
+  const email = "leaver-" + info.project.name + "@example.test";
+
+  // The organiser is already connected, so their app can process the request.
+  const op = await browser.newPage();
+  try {
+    await op.goto("http://127.0.0.1:5183/app/organiser/users");
+    await quickSignIn(op, "Organiser");
+
+    // A new player joins from the account page.
+    await page.goto("/app/account");
+    await googleAccount(page, email);
+    await page
+      .getByRole("checkbox", { name: "I confirm I am 18 or older" })
+      .click();
+    await page.getByRole("button", { name: "Join championship" }).click();
+    await page.getByRole("dialog").getByText("Skip tour").click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    // The panel says what goes and what stays, and asks twice before sending.
+    await expect(
+      page.getByText("your name, email address, photo and phone number"),
+    ).toBeVisible();
+    await expect(page.getByText("Former player").first()).toBeVisible();
+    await expect(page.getByText("can’t be undone").first()).toBeVisible();
+    await fits(page);
+    await page.getByRole("button", { name: "Remove my details" }).click();
+    await expect(page.getByText("Are you sure?")).toBeVisible();
+    await page.getByRole("button", { name: "Keep my details" }).click();
+    await expect(page.getByText("Are you sure?")).toHaveCount(0);
+    await page.getByRole("button", { name: "Remove my details" }).click();
+    await page
+      .getByRole("button", { name: "Yes, ask to remove my details" })
+      .click();
+    await expect(
+      page.getByText("Removal requested. Waiting for an organiser"),
+    ).toBeVisible();
+
+    // The request can be cancelled, then asked again.
+    await page.getByRole("button", { name: "Cancel my request" }).click();
+    await expect(
+      page.getByRole("button", { name: "Remove my details" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Remove my details" }).click();
+    await page
+      .getByRole("button", { name: "Yes, ask to remove my details" })
+      .click();
+    await expect(
+      page.getByText("Removal requested. Waiting for an organiser"),
+    ).toBeVisible();
+
+    // The organiser sees the request and confirms it.
+    const row = op.locator(".removalRow").filter({ hasText: email });
+    await expect(row).toBeVisible();
+    await row.getByRole("button", { name: "Confirm removal" }).click();
+
+    // The player's page switches to the removed screen, without a reload.
+    await expect(
+      page.getByRole("heading", { name: "Your details have been removed" }),
+    ).toBeVisible();
+    await expect(page.locator(".navRail,.topLine")).toHaveCount(0);
+
+    // The organiser sees a former player, and how to finish if needed.
+    await expect(
+      op.getByText("Former player · sign-in account may still exist").first(),
+    ).toBeVisible();
+    await expect(
+      op.getByText("delete the account in the Firebase console").first(),
+    ).toBeVisible();
+    await expect(
+      op.locator(".memberRow").filter({ hasText: email }),
+    ).toHaveCount(0);
+
+    // The player deletes their sign-in account and lands on the sign-in page.
+    await page
+      .getByRole("button", { name: "Delete my sign-in account" })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "Continue with Google" }),
+    ).toBeVisible();
+  } finally {
+    await op.close();
+  }
+});
+
 test("marketing and rulebook agree on the format, entry and timing", async ({
   page,
   request,
