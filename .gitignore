@@ -26,15 +26,6 @@
 !/starter-app/playwright.config.ts
 !/starter-app/tsconfig.json
 !/starter-app/vite.config.ts
-!/starter-app/scripts/
-/starter-app/scripts/*
-!/starter-app/scripts/competition.ts
-!/starter-app/scripts/fresh.ts
-!/starter-app/scripts/seed.ts
-!/starter-app/scripts/queue-worker.ts
-!/starter-app/scripts/trial-worker.ts
-!/starter-app/scripts/worker-rules.ts
-!/starter-app/scripts/handbooks.ts
 !/starter-app/public/
 /starter-app/public/*
 !/starter-app/public/ball-192.png
@@ -45,15 +36,9 @@
 !/starter-app/public/whatsapp.svg
 
 
-!/starter-app/scripts/standings.ts
-!/starter-app/scripts/operations.ts
-!/starter-app/scripts/validation.ts
 
-!/starter-app/scripts/site.ts
 !/starter-app/site.html
 !/starter-app/site.css
-!/starter-app/scripts/check-pwa.mjs
-!/starter-app/scripts/owner-rules.ts
 
 # Logs and test output never go to git.
 *.log
@@ -64,5 +49,6 @@ test-results/
 !/starter-app/src/
 !/starter-app/tests/
 !/starter-app/e2e/
+!/starter-app/scripts/
 /starter-app/**/*.local.*
 !/starter-app/.prettierignore
