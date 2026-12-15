@@ -1,0 +1,90 @@
+// Match time helpers: check-in windows, deadline text and a clock that updates at each deadline.
+import { useEffect, useState } from "react";
+import { arrivalWindow, calendar, regulation } from "../../domain/calendar";
+import { timed } from "../../app/firebase";
+
+// Date and time format for match deadlines, in South African time.
+const format = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Africa/Johannesburg",
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+// Turns a timestamp into a short South African date and time for the screen.
+export const deadline = (time: number) => format.format(time);
+
+// Works out whether a player can check in now, or can be marked absent, for one slot.
+export function arrivalStatus(monday: string, index: number, now: number) {
+  // The check-in window for this slot, and whether we are before or after it.
+  const { open, cutoff } = arrivalWindow(calendar(monday), index);
+  const early = timed && now < open;
+  const late = timed && now > cutoff;
+
+  // The buttons and the label text that depend on those checks.
+  return {
+    canArrive: !early && !late,
+    canMarkAbsent: !timed || late,
+    label: early
+      ? "Check-in opens " + deadline(open) + " SAST."
+      : (late ? "Check-in closed " : "Check in by ") +
+        deadline(cutoff) +
+        " SAST.",
+  };
+}
+
+// Schedule the next local UI change only. Firestore submission times decide
+// each action, including after a phone has slept through a deadline.
+// Returns the current time, updated at each match deadline (or every 250 ms when ticking).
+export function useMatchTime(monday: string, ticking = false) {
+  // The current time, kept fresh for the screen.
+  const [now, setNow] = useState(Date.now);
+
+  useEffect(() => {
+    // No timer is needed when there is no week or the screen does not need live time.
+    if (!monday || (!timed && !ticking)) return;
+
+    // Every moment in the match day that changes what the screen should show.
+    const c = calendar(monday);
+    const boundaries = Array.from({ length: 15 }, (_, i) => {
+      const { open, cutoff } = arrivalWindow(c, i);
+      const { kickoff, slotLimit } = regulation(c, i, c.start);
+      return [open, cutoff + 1, kickoff, slotLimit];
+    }).flat();
+
+    // Timer id, so the next refresh can cancel the one before it.
+    let timer: ReturnType<typeof setTimeout>;
+
+    // Update the time now, then schedule the next update.
+    function refresh() {
+      clearTimeout(timer);
+      const at = Date.now();
+      setNow(at);
+
+      // A hidden tab does not need to tick. The visibility listener wakes it later.
+      if (document.hidden) return;
+      const next = ticking
+        ? at + 250
+        : Math.min(...boundaries.filter((t) => t > at));
+
+      // Browsers cap timer delays, so the delay is clamped to a safe maximum.
+      if (Number.isFinite(next))
+        timer = setTimeout(refresh, Math.min(next - at, 2000000000));
+    }
+
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("pageshow", refresh);
+
+    // Clean up the timer and listeners when the screen goes away.
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("pageshow", refresh);
+    };
+  }, [monday, ticking]);
+
+  return now;
+}

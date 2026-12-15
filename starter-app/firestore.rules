@@ -1,9 +1,13 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Only the trusted process writes official state. Public boards contain display names, fixture
+    // The organiser publishes a checked operation atomically. Public boards contain display names, fixture
     // times and scores. Event grants are private, immutable to clients and scoped by uid.
-    function signedIn() { return request.auth != null; }
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true &&
+        (request.auth.token.aud in ['demo-crinkly','demo-crinkly-test'] ||
+         request.auth.token.firebase.sign_in_provider == 'google.com');
+    }
     function hasRole(event, role) {
       return signedIn() && get(/databases/$(database)/documents/events/$(event)/members/$(request.auth.uid)).data.role == role;
     }
@@ -35,11 +39,320 @@ service cloud.firestore {
     match /events/{event}/members/{uid} {
       allow get: if signedIn() && request.auth.uid == uid;
     }
+    match /events/{event}/weeks/{week}/audit/{id} {
+      allow get: if hasRole(event,'organiser');
+      allow list: if hasRole(event,'organiser') && request.query.limit <= 50;
+    }
+    match /events/{event}/views/ratings {
+      allow get: if hasRole(event,'organiser');
+    }
     match /events/{event}/views/{role} {
-      allow get: if role in ['staff','organiser'] && hasRole(event,role);
+      allow get: if role in ['organiser','staff'] && hasRole(event,role);
     }
     match /events/{event}/entries/{uid} {
       allow get: if signedIn() && request.auth.uid == uid && hasRole(event,'player');
+    }
+    function verified() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+    function organiser() {
+      return verified() && hasRole('winter-cup','organiser');
+    }
+    function claim(uid) {
+      return verified() && uid == request.auth.uid &&
+        get(/databases/$(database)/documents/publicCompetitions/installation).data.ready == false &&
+        eligibleOwner(uid,get(/databases/$(database)/documents/internal/setup).data) &&
+        getAfter(/databases/$(database)/documents/publicCompetitions/installation).data.ready == true &&
+        getAfter(/databases/$(database)/documents/events/winter-cup/members/$(uid)).data.role == 'organiser' &&
+        !existsAfter(/databases/$(database)/documents/internal/setup);
+    }
+    function eligibleOwner(uid,config) {
+      return config.get('ownerUid','') == uid || config.get('ownerEmail','') == request.auth.token.email ||
+        (config.get('localOnly',false) && request.auth.token.aud == 'demo-crinkly');
+    }
+    match /internal/setup {
+      allow delete: if claim(request.auth.uid);
+    }
+    match /publicCompetitions/installation {
+      allow update: if claim(request.auth.uid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ready']);
+    }
+    function season() {
+      return getAfter(/databases/$(database)/documents/internal/season).data;
+    }
+    function operation() {
+      let id = season().lastOperation;
+      return getAfter(/databases/$(database)/documents/operations/$(id)).data;
+    }
+    // In the ordinary app a connected organiser processes submitted actions.
+    function canProcess() {
+      return organiser();
+    }
+    function publishing() {
+      return canProcess() && operation().operator == request.auth.uid && operation().at == request.time && operation().revision == season().revision;
+    }
+    match /events/winter-cup/members/{uid} {
+      allow read: if organiser();
+      allow create: if verified() && uid == request.auth.uid &&
+        request.resource.data.email == request.auth.token.email &&
+        ((request.resource.data.role == 'player' && request.resource.data.keys().hasOnly(['email','role','adultConfirmed']) && request.resource.data.adultConfirmed == true && get(/databases/$(database)/documents/publicCompetitions/installation).data.ready == true) ||
+          (request.resource.data.role == 'organiser' && request.resource.data.keys().hasOnly(['email','role']) && claim(uid)));
+      allow update: if verified() && uid == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','picture']) &&
+        request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 28 &&
+        request.resource.data.picture is string && request.resource.data.picture.size() <= 30000 &&
+        (request.resource.data.picture == '' || request.resource.data.picture.matches('data:image/jpeg;base64,[a-zA-Z0-9+/=]+'));
+      allow update: if uid != request.auth.uid && publishing() &&
+        operation().action.kind == 'role' && operation().role == 'organiser' && operation().uid != uid && operation().action.target == uid &&
+        request.resource.data.role in ['organiser','staff','player'] && operation().action.role == request.resource.data.role &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role']);
+    }
+    match /events/winter-cup/handbooks/{edition} {
+      allow get: if edition in ['staff','organiser','ratings'] &&
+        (organiser() || (edition == 'staff' && hasRole('winter-cup','staff')));
+    }
+    // Every staff member can run any night while a competition is open.
+    function staffAction(action) {
+      let event = get(/databases/$(database)/documents/internal/season).data;
+      let fixture = event.current;
+      return !(event.phase in ['Complete','Abandoned','Cancelled']) &&
+        (action.kind != 'prepay' || (event.phase in ['Confirmation','Playing'] &&
+          action.keys().hasOnly(['kind','seat','reference']) && action.seat is int &&
+          action.seat >= 0 && action.seat < 16 && action.reference is string &&
+          action.reference.size() >= 3 && action.reference.size() <= 80 &&
+          event.seats[action.seat] in event.acknowledgements)) &&
+        (action.kind != 'approve' || (event.phase == 'Playing' && action.keys().hasOnly(['kind']) &&
+          event.fixtures[fixture].status == 'Provisional' &&
+          event.fixtures[fixture].get('outcome','') != 'Walkover' &&
+          event.fixtures[fixture].get('empty',[]).size() == 0 &&
+          !('hold' in event.fixtures[fixture])));
+    }
+    function validPlayerSettlement(action, week) {
+      let event = get(/databases/$(database)/documents/internal/season).data;
+      let entry = get(/databases/$(database)/documents/events/winter-cup/entries/$(request.auth.uid)).data.desk;
+      return action.kind == 'settlementChoice' && action.keys().hasOnly(['kind','choice']) &&
+        action.choice in ['Refund','Credit'] && event.monday == week &&
+        event.phase == 'Reconciliation' && entry.monday == week && entry.mySettlement == 'Choose';
+    }
+    function validRequest(uid,d) {
+      return verified() && request.auth.uid == uid && d.uid == uid && hasRole('winter-cup',d.role) &&
+        d.keys().hasOnly(['uid','role','id','week','revision','action','pendingAt','at']) &&
+        d.id is string && d.id.matches('[a-f0-9-]{36}') && d.week is string && d.week.size() <= 10 &&
+        d.revision is int && d.revision >= 0 && d.at == request.time && d.pendingAt == request.time &&
+        d.action is map && d.action.size() <= 6 &&
+        (d.role == 'organiser' ||
+        (d.role == 'player' && (d.action.kind in ['join','confirm','decline','withdraw','swap','respond'] ||
+         validPlayerSettlement(d.action,d.week))) ||
+        (d.role == 'staff' && staffAction(d.action) && d.action.kind in ['attendance','check','cash','prepay','incident','frame','break','timeout','lag','approve']));
+    }
+    match /requests/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid || organiser();
+      allow list: if canProcess() && request.query.limit <= 10;
+      allow create: if validRequest(uid,request.resource.data);
+      allow update: if (!('pendingAt' in resource.data) && validRequest(uid,request.resource.data)) ||
+        (canProcess() && 'pendingAt' in resource.data && !('pendingAt' in request.resource.data) &&
+         request.resource.data.handledAt == request.time &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pendingAt','handledAt','result','error']));
+    }
+    match /operations/{id} {
+      allow get: if organiser();
+      allow create: if publishing() && id == season().lastOperation &&
+         request.resource.data.keys().hasOnly(['uid','role','week','ownSeat','fingerprint','revision','action','operator','at','submitted','warnings','statements','ratingHash']) &&
+         matchesRequest(id,request.resource.data) && warningPublication(request.resource.data, id);
+    }
+    function warningKey(week, fixture, side) {
+      return week + '_' + fixture + '_' + side;
+    }
+    function warningAfter(key) {
+      return getAfter(/databases/$(database)/documents/events/winter-cup/noShowWarnings/$(key)).data;
+    }
+    function noShowTransition(prior, next, action) {
+      return prior.phase == 'Playing' && prior.current >= 0 && prior.current < 15 &&
+        prior.monday == next.monday &&
+        prior.fixtures[prior.current].id == next.fixtures[prior.current].id &&
+        prior.fixtures[prior.current].status != 'Approved' &&
+        next.fixtures[prior.current].status == 'Approved' &&
+        ((action == 'approve' && next.fixtures[prior.current].get('outcome', '') == 'Walkover') ||
+          (action == 'vacancy' && next.fixtures[prior.current].get('outcome', '') == 'Vacancy') ||
+          (action == 'finalReview' && prior.current == 14 &&
+            next.fixtures[prior.current].get('outcome', '') in ['Vacancy','Walkover']));
+    }
+    function winnerSlot(fixture) {
+      return fixture.get('advance', fixture.x > fixture.y ? 'a' : 'b') == 'a' ? 0 : 1;
+    }
+    function quarterSeat(prior, feederSlot) {
+      let qualifier = [0,3,4,7,2,1,6,5][feederSlot];
+      return qualifier * 2 + winnerSlot(prior.fixtures[qualifier]);
+    }
+    function semiSeat(prior, quarter) {
+      return quarterSeat(prior, quarter * 2 + winnerSlot(prior.fixtures[8 + quarter]));
+    }
+    function finalSeat(prior, semi) {
+      return semiSeat(prior, semi * 2 + winnerSlot(prior.fixtures[12 + semi]));
+    }
+    function warningSeat(prior, side) {
+      let slot = side == 'a' ? 0 : 1;
+      return prior.current < 8 ? prior.current * 2 + slot :
+        prior.current < 12 ? quarterSeat(prior, (prior.current - 8) * 2 + slot) :
+        prior.current < 14 ? semiSeat(prior, (prior.current - 12) * 2 + slot) :
+        finalSeat(prior, slot);
+    }
+    function absentSide(prior, next, action, side) {
+      let fixture = prior.fixtures[prior.current];
+      let result = next.fixtures[prior.current];
+      let empty = fixture.get('empty', []);
+      return !(side in empty) &&
+        (action.kind == 'finalReview'
+          ? side in action.get('absent', [])
+          : (prior.attendance.get(fixture[side], true) == false ||
+              (action.kind == 'vacancy' && action.get('absent', false) == true &&
+                prior.current >= 8 && empty.size() == 1))) &&
+        (result.outcome == 'Vacancy' || result.get('advance', '') != side);
+    }
+    function savedWarning(prior, next, action, side, keys, id) {
+      let key = warningKey(prior.monday, prior.fixtures[prior.current].id, side);
+      return absentSide(prior, next, action, side) &&
+        !prior.seats[warningSeat(prior, side)].matches('^sample-[0-9]+$')
+        ? key in keys && warningAfter(key).operation == id
+        : !(key in keys);
+    }
+    function warningPublication(op, id) {
+      let keys = op.get('warnings', []);
+      let kind = op.action.kind;
+      return keys is list && keys.size() <= 2 && keys.toSet().size() == keys.size() &&
+        (kind == 'correctWarning'
+          ? op.role == 'organiser' && keys == [op.action.warning] &&
+            warningAfter(op.action.warning).correctedBy == id
+          : (kind in ['approve','vacancy','finalReview']
+              ? confirmedWarningPublication(op, id, keys)
+              : keys.size() == 0));
+    }
+    function confirmedWarningPublication(op, id, keys) {
+      let prior = get(/databases/$(database)/documents/internal/season).data;
+      let next = season();
+      return noShowTransition(prior, next, op.action.kind)
+        ? op.role == 'organiser' && warningKeysForFixture(prior, keys) &&
+          (op.action.kind != 'finalReview' || verifiedFinalAbsences(prior, next, op.action)) &&
+          savedWarning(prior, next, op.action, 'a', keys, id) &&
+          savedWarning(prior, next, op.action, 'b', keys, id)
+        : keys.size() == 0;
+    }
+    function warningKeysForFixture(prior, keys) {
+      let fixture = prior.fixtures[prior.current].id;
+      return keys.hasOnly([warningKey(prior.monday, fixture, 'a'), warningKey(prior.monday, fixture, 'b')]);
+    }
+    function verifiedFinalAbsences(prior, next, action) {
+      let empty = prior.fixtures[prior.current].get('empty', []);
+      let winner = next.fixtures[prior.current].get('advance', '');
+      let absent = action.get('absent', []);
+      return absent is list && absent.hasOnly(['a','b']) && absent.toSet().size() == absent.size() &&
+        (('a' in absent) == (!('a' in empty) && winner != 'a')) &&
+        (('b' in absent) == (!('b' in empty) && winner != 'b'));
+    }
+    function validNewWarning(key, warning) {
+      let op = operation();
+      let prior = get(/databases/$(database)/documents/internal/season).data;
+      let next = season();
+      return op.role == 'organiser' && key in op.get('warnings', []) &&
+        noShowTransition(prior, next, op.action.kind) &&
+        warning.keys().hasOnly(['week','fixture','side','player','name','seat','operation','at']) &&
+        warning.side in ['a','b'] && absentSide(prior, next, op.action, warning.side) &&
+        warning.week == prior.monday && warning.fixture == prior.fixtures[prior.current].id &&
+        key == warningKey(warning.week, warning.fixture, warning.side) &&
+        warning.seat == warningSeat(prior, warning.side) &&
+        warning.player == prior.seats[warning.seat] && !warning.player.matches('^sample-[0-9]+$') &&
+        warning.name == prior.fixtures[prior.current][warning.side] &&
+        warning.operation == next.lastOperation && warning.at == request.time;
+    }
+    function validWarningCorrection(key) {
+      let op = operation();
+      let change = request.resource.data;
+      return op.role == 'organiser' && op.action.kind == 'correctWarning' && op.action.warning == key &&
+        op.get('warnings', []) == [key] &&
+        op.action.reason is string && op.action.reason.size() >= 3 &&
+        op.action.reason.size() <= 240 && op.action.reason.matches('(?s).*\\S.*') &&
+        !('correctedBy' in resource.data) &&
+        change.diff(resource.data).affectedKeys().hasOnly(['correctedBy','correctedAt']) &&
+        change.correctedBy == season().lastOperation && change.correctedAt == request.time;
+    }
+    match /events/winter-cup/noShowWarnings/{key} {
+      allow get: if canProcess();
+      allow get, list: if organiser() ||
+        (hasRole('winter-cup', 'player') && resource.data.player == request.auth.uid);
+      allow create: if publishing() && validNewWarning(key, request.resource.data);
+      allow update: if publishing() && validWarningCorrection(key);
+    }
+    function matchesRequest(id,d) {
+      let source=get(/databases/$(database)/documents/requests/$(d.uid)).data;
+      return source.id == id && source.action == d.action && source.pendingAt == d.submitted && source.role == d.role &&
+        get(/databases/$(database)/documents/events/winter-cup/members/$(d.uid)).data.role == d.role;
+    }
+    match /events/winter-cup/settings/community {
+      allow get: if signedIn() && get(/databases/$(database)/documents/events/winter-cup/members/$(request.auth.uid)).data.role in ['player','staff','organiser'];
+      allow create, update: if organiser() &&
+        request.resource.data.keys().hasOnly(['code','revision','updatedAt']) &&
+        request.resource.data.code is string &&
+        (request.resource.data.code == '' || request.resource.data.code.matches('^[A-Za-z0-9_-]{16,64}$')) &&
+        request.resource.data.updatedAt == request.time &&
+        request.resource.data.revision is int &&
+        request.resource.data.revision == (resource == null ? 1 : resource.data.revision + 1);
+    }
+    match /events/winter-cup/views/prizes {
+      allow get: if verified() && get(/databases/$(database)/documents/events/winter-cup/members/$(request.auth.uid)).data.role in ['player','staff','organiser'];
+      allow create, update: if publishing() && request.resource.data.keys().hasOnly(['pot','monday'])
+        && request.resource.data.pot is int && request.resource.data.pot >= 0
+        && request.resource.data.pot == season().pot && request.resource.data.monday == season().monday;
+    }
+    match /events/winter-cup/views/topTen {
+      allow get: if verified() && get(/databases/$(database)/documents/events/winter-cup/members/$(request.auth.uid)).data.role in ['player','staff','organiser'];
+      allow create, update: if publishing() && operation().action.kind in ['release','rebuild','finish']
+        && request.resource.data.keys().hasOnly(['players','revision']) && request.resource.data.players.size()<=10
+        && request.resource.data.revision==season().revision;
+    }
+    match /internal/season {
+      allow get: if organiser();
+      allow create: if request.resource.data.revision == 1 && publishing();
+      allow update: if request.resource.data.revision == resource.data.revision + 1 && publishing();
+    }
+    match /history/{week} {
+      allow read: if organiser();
+      allow list: if canProcess() && resource.data.phase in ['Complete','Abandoned'];
+      allow create: if publishing() && operation().action.kind == 'start' && request.resource.data.monday == week &&
+        request.resource.data.phase in ['Complete','Abandoned','Cancelled'] && get(/databases/$(database)/documents/internal/season).data == request.resource.data;
+    }
+    match /advanceReceipts/{key} {
+      allow get: if organiser();
+      allow create: if publishing() && operation().action.kind == 'prepay' && request.resource.data.amount == 100 &&
+        request.resource.data.operation == season().lastOperation && request.resource.data.at == request.time;
+    }
+    match /events/winter-cup/weeks/{week}/audit/{id} {
+      allow create: if publishing() && season().lastOperation == id && operation().week == week &&
+        request.resource.data.at == request.time && request.resource.data.revision == season().revision;
+    }
+    match /events/winter-cup/views/{role} {
+      allow create, update: if publishing() && (
+        (role in ['staff','organiser'] && request.resource.data.desk.revision == season().revision) ||
+        (role == 'ratings' && request.resource.data.week == season().monday &&
+          request.resource.data.revision == season().revision && operation().ratingHash is string));
+      allow delete: if publishing() && role == 'staff' && season().phase in ['Setup','Complete','Abandoned','Cancelled'];
+    }
+    match /events/winter-cup/statements/{uid} {
+      allow get: if (verified() && request.auth.uid == uid && hasRole('winter-cup','player')) || canProcess();
+      allow create, update: if publishing() && uid in operation().statements &&
+        request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasOnly([season().monday]) &&
+        request.resource.data[season().monday].revision == season().revision &&
+        request.resource.data[season().monday].keys().hasOnly(['revision','fee','award']);
+    }
+    match /events/winter-cup/entries/{uid} {
+      allow create, update: if publishing() && request.resource.data.desk.revision == season().revision;
+      allow delete: if publishing() && operation().action.kind == 'role' && operation().action.target == uid;
+    }
+    match /publicCompetitions/winter-cup {
+      allow create, update: if publishing() &&
+        request.resource.data.keys().hasOnly(['published','matches','phase','monday']) &&
+        request.resource.data.published == true && request.resource.data.phase == season().phase &&
+        request.resource.data.monday == season().monday &&
+        ((season().phase in ['Registration','Draw review','Cancelled'] && request.resource.data.matches == []) ||
+        (season().phase in ['Confirmation','Playing','Reconciliation','Complete','Abandoned'] && request.resource.data.matches == season().fixtures && request.resource.data.matches.size()==15));
     }
     match /{path=**} { allow read, write: if false; }
   }

@@ -1,0 +1,1231 @@
+/* Styles for the account and sign-in pages, the side-menu user bar and the staff panels. */
+
+/* User bar and identity: the signed-in person shown in the side menu. */
+.userBar,
+.profileLine,
+.userBar > a,
+.legalLinks {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.userBar {
+  justify-content: space-between;
+  gap: 2px;
+  padding-top: 10px;
+}
+.userBar > a {
+  flex: 1;
+  min-width: 0;
+  gap: 10px;
+  padding: 6px !important;
+}
+.userBar button {
+  flex-shrink: 0;
+}
+.identity {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+.identity strong,
+.identity small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.identity strong {
+  font-size: 13px;
+  color: #f4f4f5;
+}
+.identity small {
+  font-size: 11px;
+  color: #acadb5;
+  font-weight: 450;
+}
+
+/* Settings pages: base font and headings for the account and staff pages. */
+.settings,
+.workspace,
+.accountTop {
+  font:
+    14px/1.55 "Inter Variable",
+    sans-serif;
+}
+.scene :is(.settings, .accountTop, .workspace) h1,
+.scene .settings h2,
+.scene .workspace h2 {
+  font:
+    650 28px/1.25 "Inter Variable",
+    sans-serif;
+  text-transform: none;
+  letter-spacing: -0.03em;
+}
+.scene .settings h2,
+.scene .workspace h2 {
+  font-size: 18px;
+}
+.settings p,
+.settings small,
+.settings > p {
+  color: #b0b1b9;
+}
+.settings > p {
+  margin: 6px 0 24px;
+}
+
+/* Settings grid and panels: two columns of cards that stack on small screens. */
+.settingsGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.settingPanel,
+.settingPanel form,
+.settingPanel [data-slot="label"] {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 16px;
+  min-width: 0;
+}
+.settingPanel {
+  border-radius: 12px;
+  padding: 24px;
+  box-shadow: none;
+  background: #1b1c1f;
+  border: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+}
+.settingPanel [data-slot="label"] {
+  gap: 8px;
+  color: #dedee1;
+}
+.settingPanel input {
+  min-height: 44px;
+  max-width: 100%;
+}
+.settingPanel a:not(.roleChoice) {
+  color: var(--gold);
+}
+.settingPanel .roleChoice {
+  width: 100%;
+  min-height: 66px;
+  height: auto;
+  white-space: normal;
+}
+.settingPanel .roleChoice span {
+  flex: 1;
+  text-align: left;
+}
+.settingPanel .roleChoice small {
+  display: block;
+  font-weight: 400;
+}
+.settingPanel .access {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.scene .settingPanel .access h1 {
+  font-size: 19px;
+}
+.settingPanel .access > svg {
+  display: none;
+}
+.legalLinks {
+  flex-wrap: wrap;
+  margin-top: auto;
+  padding-top: 12px;
+}
+.pageFoot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.pageFoot a:hover,
+.legalLinks a:hover {
+  text-decoration: underline;
+}
+.settingPanel [role="status"] {
+  color: var(--gold);
+}
+@media (max-width: 965px) {
+  .settingsGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settingPanel {
+    padding: 18px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes arrive {
+    from {
+      opacity: 0.3;
+      transform: translateY(7px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes scoreIn {
+    0% {
+      color: white;
+      transform: translateY(-4px) scale(1.12);
+    }
+    100% {
+      transform: none;
+    }
+  }
+  @keyframes cardIn {
+    from {
+      opacity: 0;
+      transform: translateX(-7px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes livePulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.5;
+    }
+  }
+  .scene > .settings,
+  .scene > .overview,
+  .workspace,
+  .mp-page,
+  .settingsGrid > .settingPanel,
+  .scene > .bracket {
+    animation: arrive 0.27s ease-out both;
+  }
+  .settingsGrid > .settingPanel:nth-child(2) {
+    animation-delay: 50ms;
+  }
+  .bracket .bout {
+    animation: cardIn 0.27s ease-out both;
+    animation-delay: calc(var(--stage, 0) * 170ms + var(--row, 0) * 32ms);
+  }
+  .bracket .drawPath {
+    animation-duration: 0.68s;
+    animation-delay: calc(var(--stage, 0) * 170ms + 100ms);
+  }
+  .liveScore b,
+  .bout.Provisional .side b,
+  .deskScore {
+    animation: scoreIn 0.36s ease-out;
+  }
+  .liveMeta svg,
+  .Provisional .boutHead b {
+    animation: livePulse 2s ease-in-out infinite;
+  }
+  .navRail a,
+  .settingPanel button,
+  .bout,
+  .ws-actions a {
+    transition:
+      background-color 0.16s,
+      border-color 0.16s,
+      color 0.16s;
+  }
+}
+
+/* Community panel, floating button and its sheet. */
+.settingPanel.communityPanel {
+  align-self: start;
+  padding: 18px 22px;
+  gap: 14px;
+}
+.communityPanel p {
+  font-size: 13px;
+  line-height: 1.55;
+}
+.settingPanel.communityPanel form {
+  gap: 10px;
+}
+.communityPanel .flex button {
+  min-inline-size: 0;
+  white-space: normal;
+}
+.appFrame .pageScroll {
+  grid-area: 2/1;
+}
+.appFrame button.communityFab {
+  grid-area: 2/1;
+  place-self: end end;
+  position: relative;
+  z-index: 14;
+  inline-size: 52px;
+  block-size: 52px;
+  margin: 0 5px 5px 0;
+  padding: 10px;
+  border-radius: 50%;
+  border: 1px solid black;
+}
+button.communityFab img {
+  width: 30px;
+  height: 30px;
+  filter: drop-shadow(0 1px 1px rgb(52 34 0 / 45%));
+}
+.contentColumn:has(.communityFab) .scene {
+  padding-block-end: 72px;
+}
+.contentColumn:has(.communityFab) #page-viewport {
+  scroll-padding-block-end: 72px;
+}
+.contentColumn:has(input:focus, textarea:focus) .communityFab {
+  visibility: hidden;
+}
+.communitySheet[data-slot="sheet-content"] {
+  width: min(100%, 470px);
+  margin-inline: auto;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  max-width: calc(100vw - 24px);
+  padding: 24px;
+  background: #1b1c1f;
+  border: 1px solid black;
+  border-radius: 14px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+.communitySheet [data-slot="sheet-title"] {
+  padding-right: 24px;
+  font-size: 19px;
+}
+.communitySheet [data-slot="sheet-description"] {
+  line-height: 1.55;
+  color: #c3c5cc;
+}
+.communitySheet > button:last-child {
+  min-width: 32px;
+  min-height: 32px;
+  display: grid;
+  place-content: center;
+  right: 8px;
+  top: 10px;
+}
+
+/* Settings sections and rows: grouped rows with hover and focus states. */
+.settingsSection {
+  gap: 0;
+  overflow: hidden;
+  padding: 18px 0;
+}
+.settingsSection h2,
+.settingsSection p {
+  padding-inline: 22px;
+}
+.settingsSection p {
+  margin: 4px 0 12px;
+  font-size: 13px;
+}
+.settingPanel .settingRow:not(.roleChoice) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 22px;
+  color: #f7f7f8;
+  font-weight: 550;
+  transition: background-color 0.2s;
+}
+.settingRow:hover,
+.settingRow:focus-visible {
+  background: #2b2c30;
+}
+.settings .ws-brief {
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.settings .settingPanel .choice {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Member rows, check lines and seat grids: lists of people and tick items. */
+.memberRow,
+.checkLine {
+  display: grid;
+  gap: 12px;
+  align-items: center;
+  border-bottom: 1px solid var(--stroke);
+  padding-bottom: 16px;
+}
+.memberRow {
+  grid-template-columns: minmax(0, 1fr) minmax(130px, 200px) auto;
+}
+.checkLine {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.checkLine span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.slotGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.seat {
+  display: grid;
+  padding: 12px;
+  background: #242529;
+  border-radius: 6px;
+}
+.settings fieldset {
+  min-width: 0;
+}
+.settingPanel button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.settings .bout .side {
+  color: white;
+}
+@media (max-width: 700px) {
+  .memberRow {
+    grid-template-columns: 1fr auto;
+  }
+  .memberRow strong {
+    grid-column: 1/-1;
+  }
+  .checkLine,
+  .slotGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Setting rows: small text and icons inside a row. */
+.settingRow span {
+  display: grid;
+  gap: 4px;
+}
+.settingRow small {
+  font-weight: 400;
+  font-size: 13px;
+}
+.settingRow svg {
+  color: var(--muted);
+  flex: none;
+}
+.accountPhoto {
+  background: #111 url("/table.webp") 62% 58% / cover no-repeat;
+  min-height: 144px;
+  border-radius: 6px;
+}
+.settings .testNote {
+  margin: 20px 0 0;
+  font-size: 12px;
+}
+
+/* Time rows and milestones: a timeline list of dates and steps. */
+.timeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--stroke);
+  padding: 14px 0;
+  font-variant-numeric: tabular-nums;
+}
+.timeRow small,
+.milestones small {
+  display: block;
+  font-size: 13px;
+  margin-top: 3px;
+}
+.milestones {
+  margin: 6px 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+.milestones li {
+  position: relative;
+  padding: 0 0 18px 22px;
+  border-left: 1px solid var(--stroke);
+}
+.milestones li:last-child {
+  border-color: transparent;
+  padding-bottom: 0;
+}
+.milestones li:before {
+  position: absolute;
+  left: -6px;
+  top: 5px;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--color-border);
+  content: "";
+  background: #1b1c1f;
+  border-radius: 50%;
+}
+
+/* Operations and records: staff record lines and the large desk number. */
+.operationsGrid {
+  align-items: start;
+}
+.recordLine {
+  display: grid;
+  gap: 9px;
+  padding: 16px 0;
+  border-top: 1px solid var(--stroke);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.recordLine strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.recordLine small {
+  font-variant-numeric: tabular-nums;
+}
+.deskNumber {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: clamp(25px, 2.7vw, 42px);
+  font-weight: 700;
+  color: var(--gold);
+}
+.deskNumber small {
+  font-size: 13px;
+  font-weight: 500;
+}
+.operationsGrid .timeRow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settingPanel [data-slot="select-trigger"] {
+  height: auto;
+  text-align: left;
+  white-space: normal;
+}
+.settingPanel [data-slot="select-value"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Case review card: a highlighted box for reviewing one case. */
+.caseReview {
+  display: grid;
+  gap: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 18px;
+  background: #211f1a;
+  min-width: 0;
+}
+.caseReview h2 {
+  color: var(--gold);
+}
+.caseReview .timeRow {
+  padding: 10px 0;
+}
+.caseReview p {
+  color: #d1d1cf;
+}
+@media (max-width: 560px) {
+  .caseReview {
+    padding: 14px;
+  }
+}
+
+/* Sign-in scene: a full-height page with the brand block and install footer. */
+.authScene .contentColumn {
+  display: grid;
+  height: 100dvh;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.authScene .contentColumn:has(.installFoot) {
+  --install-height: calc(49px + env(safe-area-inset-bottom));
+}
+.installFoot,
+.mobileInstallFoot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-top: 1px solid #000;
+  padding: 2px 12px calc(2px + env(safe-area-inset-bottom));
+  background: #141517;
+}
+button.installAction {
+  color: var(--gold);
+  font-size: 13px;
+  gap: 8px;
+  padding-inline: 12px;
+}
+.appFrame .mobileInstallFoot {
+  padding: 4px 64px;
+}
+.appFrame .pageScroll:has(.mobileInstallFoot) .scene {
+  min-height: calc(
+    100dvh - var(--header-height) - 119px - env(safe-area-inset-bottom)
+  );
+  padding-block-end: 18px;
+}
+.authScene .pageScroll {
+  min-height: 0;
+}
+.authScene #page-viewport {
+  scroll-padding-top: 18px;
+}
+.authScene .scene {
+  min-height: calc(100dvh - var(--install-height, 0px));
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 26px;
+  padding: clamp(18px, 4vw, 68px);
+}
+.authScene .authBrand {
+  display: grid;
+  grid-template-columns: 60px 1fr;
+  align-items: center;
+  column-gap: 10px;
+  font: italic 700 30px/1 var(--display);
+  text-transform: uppercase;
+}
+.authBrand img {
+  grid-row: span 2;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  clip-path: circle(48.5%);
+  object-fit: cover;
+}
+.authBrand span {
+  align-self: center;
+  font: 700 13px/1 var(--display);
+  letter-spacing: 0.22em;
+  color: var(--gold);
+}
+.authScene .scene > .settings {
+  width: min(100%, 930px);
+}
+.authScene .settings > h1,
+.authScene .settings > p {
+  text-align: center;
+}
+.authScene .scene .settings > h1 {
+  position: static;
+  margin: 0;
+  padding: 0;
+  font-size: clamp(28px, 3.3vw, 38px);
+}
+.authScene .scene .settings > h1 + p {
+  margin: 8px auto 24px;
+  max-width: 60ch;
+}
+.authScene .settingsGrid {
+  gap: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid #000;
+}
+
+/* Sign-in panels: borders, the Google button and the legal links on the sign-in page. */
+.authScene .settingPanel {
+  border: none;
+  border-radius: 0;
+  padding: clamp(20px, 3vw, 40px);
+  gap: 20px;
+}
+.authScene .settingPanel + .settingPanel {
+  background: #161719;
+  border-left: 1px solid #000;
+}
+.authScene .accountPhoto {
+  border-radius: 8px;
+  min-height: 145px;
+  margin: 0;
+  background: url("/table.webp") 78% center/cover;
+}
+.settingPanel button.googleAction {
+  background: white;
+  color: #1f1f1f;
+  gap: 12px;
+  font-size: 14px;
+  font-weight: 500;
+  border: 1px solid #000;
+  padding: 10px 16px;
+}
+.settingPanel button.googleAction:hover {
+  background: #e9ebef;
+}
+.accountEmail {
+  overflow-wrap: anywhere;
+}
+.authScene .legalLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 0;
+  align-items: center;
+}
+.authScene .legalLinks button {
+  padding-inline: 0;
+}
+.authScene .settingPanel p {
+  line-height: 1.55;
+}
+
+/* Privacy notice: the contact block and the expandable detail sections. */
+.privacyContact {
+  grid-column: 1 / -1;
+}
+.privacyContact address {
+  display: grid;
+  gap: 8px;
+}
+.privacyContact address,
+.privacyContact a,
+.settings .settingPanel a[href^="mailto:"] {
+  overflow-wrap: anywhere;
+}
+.privacyContact a {
+  color: var(--gold);
+}
+.privacyDetails[data-slot="card"] {
+  gap: 6px;
+}
+.privacyDetails [data-slot="accordion"] {
+  border-bottom: 1px solid black;
+}
+.privacyDetails [data-slot="accordion"]:last-child {
+  border: none;
+}
+.authScene .settingPanel button {
+  min-height: 44px;
+}
+.authScene .settingPanel .access {
+  margin: 0;
+}
+@media (max-width: 965px) {
+  .authScene .scene > .settings {
+    max-width: 480px;
+  }
+  .authScene .settingPanel + .settingPanel {
+    border: 0;
+    border-top: 1px solid #000;
+  }
+  .authScene .accountPhoto {
+    display: none;
+  }
+  .authScene .authBrand img {
+    width: 58px;
+    height: 58px;
+  }
+  .authScene .authBrand {
+    grid-template-columns: 58px 1fr;
+    font-size: 29px;
+  }
+}
+
+/* Boot screen and setup steps: the loading view and the first-time setup progress bar. */
+.bootScreen {
+  min-height: 100dvh;
+  display: grid;
+  place-content: center;
+  color: var(--muted);
+}
+.setupSteps {
+  display: flex;
+  justify-content: center;
+  gap: clamp(10px, 3vw, 36px);
+  margin: 20px auto;
+  color: #a7a9b0;
+  font-size: 13px;
+}
+.setupSteps li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.setupSteps b {
+  display: grid;
+  place-items: center;
+  background: #252529;
+  border-radius: 50%;
+  height: 26px;
+  width: 26px;
+}
+.setupSteps [aria-current],
+.setupSteps [data-done="true"] {
+  color: var(--gold);
+}
+.setupSteps [aria-current] b {
+  background: var(--gold);
+  color: #111;
+}
+@media (max-width: 480px) {
+  .setupSteps {
+    font-size: 12px;
+  }
+  .setupSteps li {
+    display: grid;
+    justify-items: center;
+  }
+}
+
+/* Guided tour: the dimmed overlay, the highlight box and the tour card. */
+.tourLayer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+.tourShade {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 0.7);
+}
+/* The huge shadow dims everything except the highlighted control. */
+.tourSpot {
+  position: fixed;
+  border-radius: 12px;
+  outline: 2px solid #dbb584;
+  box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.7);
+  pointer-events: none;
+}
+.tourCard {
+  position: fixed;
+  width: min(360px, calc(100vw - 24px));
+  display: grid;
+  gap: 12px;
+  padding: 22px;
+  line-height: 1.55;
+  color: #dadce0;
+  background: #17181a;
+  border: 1px solid #dbb58466;
+  border-radius: 14px;
+  box-shadow: 0 18px 50px rgb(0 0 0 / 0.55);
+}
+.tourCard h2 {
+  font-size: 22px;
+  line-height: 1.2;
+  outline: none;
+}
+.tourCard.centred {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+.tourCard.docked {
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  width: auto;
+}
+.tourDots {
+  display: flex;
+  gap: 5px;
+}
+.tourDots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffffff33;
+}
+.tourDots .on {
+  width: 18px;
+  border-radius: 3px;
+  background: #dbb584;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tourSpot {
+    transition: all 0.25s ease-out;
+  }
+}
+
+/* Match timer: the clock box shown during a running match. */
+.matchTimer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.25rem;
+  padding: 1rem;
+  background: #121315;
+  border: 1px solid #000;
+  border-radius: var(--radius);
+}
+.matchTimer button {
+  margin-left: auto;
+}
+.clockDigits {
+  display: block;
+  line-height: 1.05;
+  font-size: clamp(1.7rem, 4vw, 2.5rem);
+  font-family: var(--display);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Duty plan: the staff rota panel, its mode switch, rows and actions. */
+.dutyPlan {
+  container-type: inline-size;
+  border: 1px solid #000;
+  border-radius: 10px;
+  background: #151619;
+  min-width: 0;
+}
+.dutyPlan [data-slot="accordion-trigger"] {
+  padding: 14px 16px;
+}
+.rotaHeading,
+.dutyDay,
+.rotaActions,
+.photoEditor {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.rotaHeading > svg,
+.dutyDay svg {
+  color: var(--gold);
+}
+.rotaHeading small,
+.photoInfo small,
+.dutyPlan small {
+  display: block;
+  color: var(--muted);
+  font-weight: 450;
+  font-size: 12px;
+}
+.rotaHeading small {
+  margin-top: 3px;
+}
+.dutyPlan .disclosureBody {
+  border-top: 1px solid #000;
+  padding: 16px;
+  gap: 12px;
+}
+.dutyPlan .rotaMode {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border: 1px solid black;
+  border-radius: 9px;
+  background: #101113;
+}
+.dutyPlan .rotaMode button {
+  font-family: inherit;
+  min-width: 0;
+  min-height: 42px;
+  font-size: 13px;
+  line-height: 1.25;
+  color: #c0c2c8;
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.dutyPlan .rotaMode button[data-state="on"] {
+  background: #302b20;
+  color: var(--gold);
+}
+.dutyPlan p {
+  color: #bfc1c7;
+  font-size: 13px;
+  line-height: 1.55;
+  margin: 0;
+}
+.dutyRow {
+  display: grid;
+  align-items: start;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-block: 14px;
+}
+.dutyRow + .dutyRow {
+  border-top: 1px solid black;
+}
+.dutyRow:first-child {
+  padding-top: 2px;
+}
+.dutyRow:last-child {
+  padding-bottom: 2px;
+}
+.dutyDay {
+  grid-column: 1/-1;
+  gap: 8px;
+}
+.dutyDay small {
+  margin-left: auto;
+}
+.dutyRow .rotaField,
+.dutyRow [data-slot="label"] {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  color: #c0c2c8;
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 550;
+}
+.dutyRow [data-slot="select-trigger"],
+.dutyRow input {
+  color: #f4f4f6;
+  font-size: 14px;
+  font-weight: 450;
+}
+.dutyRow [data-slot="select-value"] {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rotaActions {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid black;
+  padding-top: 8px;
+}
+@container (max-width:420px) {
+  .dutyRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dutyPlan .disclosureBody {
+    padding: 12px;
+  }
+}
+@container (min-width:680px) {
+  .dutyRow:has(.dutyDay) {
+    grid-template-columns: 160px repeat(2, minmax(0, 1fr));
+  }
+  .dutyDay {
+    grid-column: auto;
+    align-self: center;
+    flex-wrap: wrap;
+  }
+  .dutyDay small {
+    margin-left: 0;
+  }
+}
+
+/* Profile photo editor: the avatar, camera badge and photo details. */
+.photoEditor {
+  gap: 22px;
+  flex-wrap: wrap;
+}
+.photoEditor .editPhoto {
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--gold);
+  font-size: 13px;
+  border-radius: 10px;
+  min-width: 100px;
+  background: transparent;
+}
+.photoTarget {
+  position: relative;
+  display: inline-flex;
+}
+.photoTarget [data-slot="avatar"] {
+  width: 86px;
+  height: 86px;
+  border: 2px solid #000;
+  font-size: 24px;
+  color: #fff;
+  transition: transform 0.18s ease;
+}
+.editPhoto:hover .photoTarget [data-slot="avatar"] {
+  transform: scale(1.04);
+}
+.cameraBadge {
+  position: absolute;
+  right: -2px;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  background: var(--gold);
+  color: #101113;
+  width: 31px;
+  height: 31px;
+  border: 2px solid #17181a;
+  border-radius: 50%;
+}
+.photoInfo {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 150px;
+  overflow-wrap: anywhere;
+}
+.photoInfo button {
+  justify-self: start;
+  padding: 10px 16px;
+  min-height: 44px;
+  line-height: 1.35;
+  font-size: 13px;
+}
+.access .disclosureBody {
+  padding-top: 4px;
+  gap: 8px;
+}
+
+/* Member identity: the avatar, name and tag on a member row. */
+.memberIdentity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.memberIdentity > span:last-child {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.memberIdentity strong {
+  font-size: 15px;
+}
+.memberIdentity small {
+  font-size: 13px;
+  font-weight: 450;
+  color: #b9bdc6;
+}
+.memberIdentity [data-slot="avatar"] {
+  border: 1px solid black;
+}
+.memberIdentity [data-slot="avatar-fallback"] {
+  background: #292b30;
+  color: #f0d181;
+}
+.ownMember {
+  grid-column: 2/-1;
+  justify-self: end;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--gold);
+}
+.memberRow:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+@media (max-width: 700px) {
+  .memberIdentity,
+  .ownMember {
+    grid-column: 1/-1;
+    justify-self: start;
+  }
+  .ownMember {
+    padding-left: 62px;
+  }
+  .memberRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
+/* Week picker and calendar popover: picking dates for the rota. */
+.weekPicker {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 550;
+}
+.weekPicker [data-slot="button"],
+.weekPicker button {
+  width: 100%;
+  justify-content: flex-start;
+  background: #2a2b2f;
+  padding-inline: 12px;
+  gap: 10px;
+  font-weight: 500;
+}
+.weekPicker button:hover {
+  background: #313237;
+}
+.weekPicker button svg:first-child {
+  color: var(--gold);
+}
+.calendarPanel[data-slot="popover-content"] {
+  background: #1d1e21;
+  border: 1px solid #000;
+  width: min(328px, calc(100vw - 22px));
+  padding: 0;
+  overflow: hidden;
+  box-shadow: 0 12px 26px rgb(0 0 0/0.32);
+  color: #f6f5f0;
+  border-radius: 12px;
+}
+.calendarPanel [data-slot="calendar"] {
+  width: 100%;
+  padding: 12px;
+  --cell-size: clamp(36px, 12vw, 42px);
+}
+.calendarPanel .rdp-nav button,
+.calendarPanel button[data-day] {
+  min-height: var(--cell-size);
+  height: var(--cell-size);
+  min-width: 0;
+  padding: 0;
+}
+.calendarPanel .rdp-nav button {
+  border-radius: 50%;
+  color: var(--gold);
+}
+.calendarPanel .rdp-month {
+  gap: 10px;
+}
+.calendarPanel .rdp-week {
+  margin-top: 3px;
+}
+.calendarPanel .rdp-day {
+  flex: 1;
+  min-width: 0;
+}
+.calendarPanel button[data-day]:enabled {
+  background: #342e20;
+  color: #efca6a;
+  font-weight: 650;
+}
+.calendarPanel button[data-day]:enabled:hover {
+  background: #48402a;
+}
+.calendarPanel button[data-day][data-selected-single="true"] {
+  background: var(--gold);
+  color: #161513;
+}
+.calendarPanel .rdp-disabled {
+  opacity: 1;
+}
+.calendarPanel button[data-day]:disabled {
+  color: #888c96;
+  opacity: 1;
+}
+.calendarPanel button:focus-visible {
+  outline: 2px solid #ffdf85;
+  outline-offset: -3px;
+}
+.calendarPanel > p {
+  padding: 12px 16px;
+  border-top: 1px solid #000;
+  color: #c7c8ce;
+  font-size: 12px;
+  line-height: 1.5;
+}
+@media (max-height: 490px) {
+  .calendarPanel [data-slot="calendar"] {
+    --cell-size: 30px;
+    padding-block: 5px;
+  }
+  .calendarPanel > p {
+    padding: 6px 12px;
+  }
+}

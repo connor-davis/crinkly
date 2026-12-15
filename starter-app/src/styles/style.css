@@ -1,0 +1,225 @@
+/* Global styles: Tailwind setup, theme colours, focus rings and form controls. */
+@import "tailwindcss" source(none);
+@import "../components/ui/accordion.css";
+@source '../**/*.tsx';
+
+/* Font: loads the Inter variable font, so one file covers every weight. */
+@font-face {
+  font-family: "Inter Variable";
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2")
+    format("woff2");
+}
+
+/* Theme colours: the gold accent and the dark surface colours that Tailwind uses. */
+@theme {
+  --color-primary: #e7be55;
+  --color-primary-foreground: #121212;
+  --color-card: #1b1c1f;
+  --color-card-foreground: #f5f5f5;
+  --color-background: #121315;
+  --color-foreground: #f5f5f5;
+  --color-muted: #26272a;
+  --color-muted-foreground: #bec0c5;
+  --color-secondary: #2c2d30;
+  --color-secondary-foreground: #f5f5f5;
+  --color-border: #000;
+  --color-input: #000;
+  --color-ring: #edca72;
+  --color-accent: #343538;
+  --color-accent-foreground: #fafafa;
+  --color-destructive: #ff9282;
+  --color-popover: #232428;
+  --color-popover-foreground: #f5f5f5;
+}
+
+/* Base layer: gives every element the default border colour. */
+@layer base {
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    border-color: var(--color-border);
+  }
+}
+
+/* Page defaults: dark colour scheme, light text and evenly spaced numbers. */
+:root {
+  color-scheme: dark;
+  background: #121212;
+  color: #f5f5f5;
+  font-family: "Inter Variable", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Skip link and focus: the link hidden until a keyboard user tabs to it, and the focus rings. */
+.skipLink {
+  position: fixed;
+  top: 6px;
+  left: 6px;
+  padding: 12px 16px;
+  background: #161719;
+  color: #f5f5f5;
+  z-index: 100;
+  transform: translateY(-150%);
+}
+.skipLink:focus-visible {
+  transform: none;
+}
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+  }
+}
+:focus-visible {
+  outline: 2px solid #d3b360;
+  outline-offset: 3px;
+}
+
+/* Buttons and dropdowns: pointer cursor, sizes and colours for select boxes. */
+button:not(:disabled) {
+  cursor: pointer;
+}
+[data-slot="select-trigger"] {
+  max-width: 100%;
+  white-space: normal;
+  min-height: 46px;
+  height: auto;
+  gap: 12px;
+  text-align: left;
+}
+[data-slot="select-value"] {
+  overflow: hidden;
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+[data-slot="select-content"] {
+  width: var(--radix-select-trigger-width);
+  max-width: calc(100vw - 24px);
+  max-height: min(460px, var(--radix-select-content-available-height));
+  overflow-wrap: anywhere;
+}
+[data-slot="select-content"] [data-radix-scroll-area-viewport] {
+  max-height: min(
+    458px,
+    calc(var(--radix-select-content-available-height) - 2px)
+  );
+  overscroll-behavior: contain;
+}
+[data-slot="select-content"] [data-radix-scroll-area-viewport] > div {
+  display: block !important;
+}
+[data-slot="select-content"] [data-slot="scroll-area-thumb"] {
+  background: #5e636c;
+}
+[data-slot="select-item"] {
+  white-space: normal;
+}
+
+/* Form labels: a little extra line height so label text is easy to read. */
+[data-slot="label"] {
+  line-height: 1.4;
+}
+
+/* Choice boxes and notes: tappable option boxes, and the highlighted note panel. */
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px;
+  background: #25262a;
+  border: 1px solid var(--color-input);
+  min-height: 48px;
+  border-radius: 5px;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+.choice:has([data-state="checked"]) {
+  background: #30291b;
+  border-color: var(--color-border);
+}
+.note {
+  padding: 16px;
+  background: #242527;
+  line-height: 1.6;
+  color: #e4e4e4;
+}
+
+/* Reduced motion: turns off animation and smooth scrolling for people who ask for less motion. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Input and dropdown colours: backgrounds, borders and hover states. */
+:is([data-slot="input"], [data-slot="select-trigger"]) {
+  background-color: #2a2b2f;
+  border-color: var(--color-input);
+  box-shadow: none;
+}
+:is([data-slot="input"], [data-slot="select-trigger"]):hover,
+[data-slot="select-trigger"][data-state="open"] {
+  background: #303136;
+}
+[data-slot="select-content"] {
+  border: 1px solid var(--color-border);
+  box-shadow: none;
+}
+[data-slot="select-content"]:focus-visible,
+[data-slot="select-item"]:focus-visible {
+  outline: none;
+}
+[data-slot="select-item"][data-highlighted] {
+  background: #36383d;
+}
+[data-slot="select-item"][data-state="checked"] {
+  color: var(--color-primary);
+}
+[data-slot="checkbox"][data-state="unchecked"] {
+  background: #41434a;
+  border-color: var(--color-border);
+}
+
+/* Skip link inside form controls: the same hidden-link style, for skip links placed in these controls. */
+:is(
+  [data-slot="input"],
+  [data-slot="select-trigger"],
+  [data-slot="checkbox"]
+).skipLink {
+  position: fixed;
+  top: 6px;
+  left: 6px;
+  padding: 12px 16px;
+  background: #161719;
+  color: #f5f5f5;
+  z-index: 100;
+  transform: translateY(-150%);
+}
+.skipLink:focus-visible {
+  transform: none;
+}
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+  }
+}
+:focus-visible {
+  outline: 2px solid #d3b360;
+  outline-offset: 2px;
+}
+
+/* High contrast mode: a visible outline on the highlighted dropdown option. */
+@media (forced-colors: active) {
+  [data-slot="select-item"][data-highlighted] {
+    outline: 2px solid Highlight;
+  }
+}

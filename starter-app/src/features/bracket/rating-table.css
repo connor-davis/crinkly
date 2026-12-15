@@ -1,0 +1,122 @@
+/* Rating table styles: the player list, its colours and the key under the table. */
+
+/* Table box: the outer card around the rating list. */
+.ratingList {
+  container-type: inline-size;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid black;
+  border-radius: 8px;
+  background: #17181b;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Table body: fixed column sizes, striped rows and a hover colour. */
+.ratingList table {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: collapse;
+}
+.ratingList tr {
+  border-color: #000;
+}
+.ratingList tbody tr:nth-child(even) {
+  background: #1e2023;
+}
+.ratingList tbody tr:hover {
+  background: #292b2e;
+}
+.ratingList :is(td, th) {
+  height: 43px;
+  padding: 5px 14px;
+  line-height: 1.35;
+}
+.ratingList thead th {
+  height: 36px;
+  white-space: nowrap;
+  background: #101113;
+  color: #c4c7cc;
+  font-size: 12px;
+  font-weight: 600;
+}
+.ratingList thead svg {
+  display: inline-block;
+  vertical-align: -2px;
+  color: var(--gold);
+}
+.ratingList :is(td, th):first-child {
+  width: 48px;
+  color: #aeb1b9;
+  text-align: center;
+}
+.ratingList th[scope="row"] {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.ratingList :is(td, th):nth-child(3) {
+  width: 112px;
+  text-align: right;
+}
+.ratingList :is(td, th):last-child {
+  width: 88px;
+  text-align: right;
+}
+
+/* Rating numbers: the small box that shows each rating. */
+.ratingNumber {
+  display: inline-block;
+  min-width: 76px;
+  text-align: right;
+  padding: 4px 9px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-weight: 650;
+}
+
+/* Key bar: the Lower and Higher labels under the table. */
+.ratingKey {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 14px;
+  font-size: 12px;
+  color: #cccfd6;
+  background: #101113;
+  border-top: 1px solid black;
+}
+.ratingKey span:first-child {
+  color: #ff9383;
+}
+.ratingKey span:last-child {
+  color: #55e8af;
+}
+
+/* Narrow width: smaller text and tighter cells. */
+@container (max-width:380px) {
+  .ratingList table {
+    font-size: 12px;
+  }
+  .ratingList :is(td, th) {
+    padding-inline: 5px;
+  }
+  .ratingList thead th {
+    font-size: 11px;
+  }
+  .ratingList :is(td, th):first-child {
+    width: 27px;
+  }
+  .ratingList :is(td, th):nth-child(3) {
+    width: 76px;
+  }
+  .ratingList :is(td, th):last-child {
+    width: 54px;
+  }
+  .ratingNumber {
+    min-width: 64px;
+    padding-inline: 5px;
+  }
+  .ratingKey {
+    font-size: 11px;
+    padding-inline: 9px;
+  }
+}

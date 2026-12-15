@@ -1,0 +1,1211 @@
+// The organiser's side of the request queue. It runs each request in a transaction, then checks the result.
+import {
+  collection,
+  ownerTrial,
+  deleteField,
+  doc,
+  FieldPath,
+  getDocFromServer,
+  getDocsFromServer,
+  limit,
+  onSnapshot,
+  orderBy,
+  where,
+  query,
+  runTransaction,
+  serverTimestamp,
+  type Firestore,
+} from "../app/data";
+import { z } from "zod";
+import { roles, eventId } from "../app/demo";
+import { deskView, ratingReport } from "../domain/desk";
+import { personalRecords, statement } from "../domain/statements";
+import { board } from "../app/model";
+import { base, command, digest } from "./requests";
+import {
+  blank,
+  apply,
+  project,
+  verify,
+  DecisionError,
+  requireState,
+  type State,
+} from "../domain/competition";
+import { rebuild, topTen } from "../domain/standings";
+import { operationsView } from "../domain/operations";
+import {
+  prepareWarnings,
+  verifyWarnings,
+} from "../features/operations/noShowWarningStore";
+
+// Deep-compares two values, such as saved records and rebuilt data. Key order does not matter.
+const equal = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true;
+  if (
+    !a ||
+    !b ||
+    typeof a !== "object" ||
+    typeof b !== "object" ||
+    Array.isArray(a) !== Array.isArray(b)
+  )
+    return false;
+  const left = Object.entries(a);
+  return (
+    left.length === Object.keys(b).length &&
+    left.every(
+      ([key, value]) =>
+        Object.hasOwn(b, key) &&
+        equal(value, (b as Record<string, unknown>)[key]),
+    )
+  );
+};
+
+// The message shown when Firestore's usage limit is reached. Work must stop until it resets.
+const quotaPause =
+  "Firestore reached a usage limit. Pause play and keep the paper record. Check usage before reconnecting. Do not resubmit.";
+// True when the error means Firestore's usage limit was hit.
+function limited(error: unknown) {
+  return (error as { code?: string } | null)?.code === "resource-exhausted";
+}
+
+// A processor may verify someone else's request. Only the originating
+// member supplies the decision. A queue worker is never a member.
+type Processor = string | { worker: string };
+
+// One timestamped request per account. A second organiser can safely observe the same queue.
+export function supervise(
+  db: Firestore,
+  processor: Processor,
+  accelerated: boolean,
+  onError: (message: string, recheck?: () => Promise<void>) => void,
+  onListening?: () => void,
+) {
+  // Flags that stop the loop. Set when the caller stops it or the queue hits an error.
+  let stopped = false;
+  let paused = false;
+
+  // A tab may have closed just after the commit, before its independent
+  // readback. Check the latest publication before accepting any queued work.
+  let chain = verifyOrRecover(db).catch((error) => {
+    if (stopped) return;
+    paused = true;
+    onError(error.message, error.check);
+  });
+
+  // Keys of requests being handled right now. This stops the same request running twice.
+  const active = new Set<string>();
+
+  // Watch the oldest pending request. Each change starts work on that request.
+  const stop = onSnapshot(
+    query(collection(db, "requests"), orderBy("pendingAt"), limit(1)),
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      // Ignore local writes and cached data. Only the server's view counts.
+      if (snapshot.metadata.hasPendingWrites || snapshot.metadata.fromCache)
+        return;
+
+      // Tell the page the queue is live, once the earlier check has passed.
+      if (onListening) {
+        const notify = onListening;
+        onListening = undefined;
+        void chain.then(() => {
+          if (!stopped && !paused) notify();
+        });
+      }
+
+      // Take the first pending request. No document means the queue is empty.
+      const next = snapshot.docs[0];
+      if (!next) return;
+
+      // The key pairs the document with its request id. A repeat with the same key is skipped.
+      const key = next.id + "/" + next.get("id");
+      if (active.has(key)) return;
+      active.add(key);
+
+      // Run requests one after another, never in parallel.
+      chain = chain
+        .then(async () => {
+          if (stopped || paused) return;
+
+          // Process the request. A temporary network error gets one retry. Other errors go up.
+          const process = async (retry = true): Promise<void> => {
+            if (stopped || paused) return;
+            try {
+              await processRequest(
+                db,
+                processor,
+                next.id,
+                next.get("id"),
+                accelerated,
+              );
+            } catch (e) {
+              if (stopped) return;
+              const code = (e as { code?: string }).code;
+              if (code === "permission-denied") {
+                // A second browser can finish a request between our transaction
+                // read and commit. Rules correctly deny a second publication.
+                // A read-only transaction here could itself fail its final
+                // version check when the other organiser settles the slot.
+                // Read only to decide whether to verify or retry. The actual
+                // decision still rechecks the entire state in one transaction.
+                const current = await getDocFromServer(next.ref);
+                if (current.metadata.hasPendingWrites) throw e;
+                if (
+                  current.get("id") === next.get("id") &&
+                  current.get("pendingAt")
+                ) {
+                  if (!retry) throw e;
+                  const season = await getDocFromServer(
+                    doc(db, "internal/season"),
+                  );
+                  if (
+                    season.metadata.hasPendingWrites ||
+                    !(season.get("revision") > current.get("revision"))
+                  )
+                    throw e;
+                  return process(false);
+                }
+                if (
+                  current.get("id") === next.get("id") &&
+                  current.get("error")
+                )
+                  return;
+                const cmd = command.parse({
+                  id: next.get("id"),
+                  revision: next.get("revision"),
+                  week: next.get("week"),
+                  action: next.get("action"),
+                });
+                await verifySettledRequest(db, next.id, cmd);
+                return;
+              }
+              if (
+                !retry ||
+                !code ||
+                !["unavailable", "aborted", "deadline-exceeded"].includes(code)
+              )
+                throw e;
+              return process(false);
+            }
+          };
+
+          // Serialize only work on this particular request across same-origin tabs.
+          if (globalThis.navigator?.locks)
+            await navigator.locks.request("crinkly:" + next.get("id"), () =>
+              process(),
+            );
+          else await process();
+          if (!stopped && !paused) onError("");
+        })
+        // Any failure here pauses the queue and shows the user a message.
+        .catch((err) => {
+          if (stopped) return;
+          paused = true;
+          if (err instanceof PublicationError) {
+            onError(err.message, err.check);
+            return;
+          }
+          if (limited(err)) {
+            onError(quotaPause);
+            return;
+          }
+          const denied = err?.code === "permission-denied";
+          onError(
+            denied
+              ? "Firestore did not authorise this request. Check the audit log before reconnecting."
+              : "The organiser queue stopped. Reconnect to check the pending request before taking another action.",
+          );
+        })
+        // Always free the slot, so the request can be picked up again later.
+        .finally(() => active.delete(key));
+    },
+    // Called when the listener itself fails, such as a lost connection or a permission problem.
+    (error) => {
+      if (stopped) return;
+      paused = true;
+      onError(
+        limited(error)
+          ? quotaPause
+          : "Unable to open the organiser queue. Check your access.",
+      );
+    },
+  );
+
+  // Returned to the caller. Calling it stops the queue and the listener.
+  return () => {
+    stopped = true;
+    stop();
+  };
+}
+
+// A normalised payment retry intentionally has no second operation or audit
+// entry. Recover against the original receipt even if another organiser won.
+async function verifySettledRequest(
+  db: Firestore,
+  uid: string,
+  cmd: z.infer<typeof command>,
+  result?: number,
+) {
+  const action = cmd.action;
+
+  // A fingerprint of this exact request. It must match the saved receipt.
+  const expected = await digest(JSON.stringify([uid, cmd]));
+
+  // Most actions can be checked straight from the saved result.
+  if (action.kind !== "prepay" && result !== undefined)
+    return verifyOrRecover(db, cmd.id, result, expected);
+
+  // This check reads the receipt in one transaction. A prepay finds its original receipt.
+  const check = async () => {
+    const proof = await runTransaction(db, async (tx) => {
+      const own = await tx.get(doc(db, "operations/" + cmd.id));
+      if (own.exists())
+        return {
+          id: cmd.id,
+          revision: result ?? own.get("revision"),
+          fingerprint: expected,
+        };
+      requireState(
+        action.kind === "prepay",
+        "The operation receipt is missing.",
+      );
+
+      // A prepay has no receipt of its own. Find the original one by its reference.
+      const key = await digest(action.reference);
+      const registry = await tx.get(doc(db, "advanceReceipts/" + key));
+      const id = z.uuid().parse(registry.get("operation"));
+      const original = await tx.get(doc(db, "operations/" + id));
+      requireState(
+        registry.get("week") === cmd.week &&
+          original.get("week") === cmd.week &&
+          original.get("action.kind") === "prepay" &&
+          original.get("action.reference") === action.reference &&
+          original.get("revision") <= cmd.revision,
+        "The original payment could not be verified.",
+      );
+      return {
+        id,
+        revision: original.get("revision"),
+        fingerprint: original.get("fingerprint"),
+      };
+    });
+    await checkPublication(db, proof.id, proof.revision, proof.fingerprint);
+  };
+
+  // Run the check with a retry. Failures come back with a clear message.
+  return retryVerification(check, "Review the saved request. ");
+}
+
+// Past weeks are create-only. A worker may reuse them within the current
+// tournament, but a manual rebuild and the final check always fetch afresh.
+const workerHistory = new WeakMap<
+  Firestore,
+  { week: string; events: State[] }
+>();
+
+// Loads the finished weeks from history. The cache is reused only when the worker allows it.
+async function priorEvents(db: Firestore, week: string, reuse: boolean) {
+  const cached = workerHistory.get(db);
+  if (reuse && cached?.week === week) return cached.events;
+
+  // Read the finished weeks from the server, not from the local cache.
+  const snapshots = await getDocsFromServer(
+    query(
+      collection(db, "history"),
+      where("phase", "in", ["Complete", "Abandoned"]),
+    ),
+  );
+  const events = snapshots.docs.map((d) => d.data() as State);
+
+  // Keep the cache for the next request, or clear it when a fresh read is needed.
+  if (reuse) workerHistory.set(db, { week, events });
+  else workerHistory.delete(db);
+  return events;
+}
+
+// Handles one request from start to finish. It runs in a transaction, then checks the saved records.
+export async function processRequest(
+  db: Firestore,
+  processor: Processor,
+  uid: string,
+  id: string,
+  accelerated: boolean,
+) {
+  // Work out who is acting. A worker is a background process, not a member.
+  const worker = typeof processor !== "string";
+  const operator = worker ? processor.worker : processor;
+
+  // A worker may act only when it is allowed, and never on its own request.
+  requireState(!worker || ((!accelerated || ownerTrial) && uid !== operator));
+
+  // The documents this function reads and writes. Each is a path under the tournament.
+  const ref = doc(db, "requests/" + uid);
+  const control = doc(db, "internal/season");
+  const member = (id: string) => doc(db, base + "/members/" + id);
+  const entry = (id: string) => doc(db, base + "/entries/" + id);
+  const view = (name: string) => doc(db, base + "/views/" + name);
+  const pub = doc(db, "publicCompetitions/" + eventId);
+  const receipt = doc(db, "operations/" + id);
+
+  // Read the request first. Stop if it is no longer the one we were asked to handle.
+  const snap = await runTransaction(db, (tx) => tx.get(ref));
+  if (snap.get("id") !== id) return;
+  if (!snap.get("pendingAt")) {
+    // A lost transaction acknowledgement may arrive after the request has settled.
+    if (snap.get("result")) {
+      const cmd = command.parse({
+        id,
+        revision: snap.get("revision"),
+        week: snap.get("week"),
+        action: snap.get("action"),
+      });
+      await verifySettledRequest(db, uid, cmd, snap.get("result"));
+    }
+    return;
+  }
+  // The main step. Everything in this transaction succeeds or fails together.
+  const result = await runTransaction(db, async (tx) => {
+    // Read every document we need first, before any write.
+    const request = await tx.get(ref);
+    const record = await tx.get(control);
+    const grant = await tx.get(member(uid));
+    const saved = await tx.get(receipt);
+
+    // Stop if the request changed while we were reading. Another run may have handled it.
+    if (!request.get("pendingAt") || request.get("id") !== id) return;
+
+    // A worker must be the assigned processor, and the processor must be enabled for this event.
+    if (worker) {
+      const assignment = await tx.get(doc(db, "internal/processor"));
+      requireState(
+        assignment.get("enabled") === true &&
+          assignment.get("uid") === operator &&
+          assignment.get("event") === eventId,
+      );
+    } else {
+      // A person is checked as an organiser. Their own grant is used when they are the operator.
+      const approver =
+        uid === operator ? grant : await tx.get(member(operator));
+      requireState(approver.get("role") === "organiser");
+    }
+
+    // Mark the request as failed and keep the reason. Nothing else is written.
+    const reject = (error: string) => {
+      tx.update(ref, {
+        pendingAt: deleteField(),
+        error,
+        handledAt: serverTimestamp(),
+      });
+    };
+    try {
+      // Rebuild the command from the saved request, then check it against the rules.
+      const cmd = command.parse({
+        id,
+        revision: request.get("revision"),
+        week: request.get("week"),
+        action: request.get("action"),
+      });
+      // Rules compare the saved action with the submitted map exactly.
+      // Reject non-canonical input here so a bad request cannot pause the queue.
+      requireState(
+        equal(cmd.action, request.get("action")),
+        "Check the submitted details and try again.",
+      );
+
+      // Check the role and the request owner again. Access may have changed since submission.
+      const role = z.enum(roles).parse(grant.get("role"));
+      requireState(
+        request.get("uid") === uid && request.get("role") === role,
+        "Access changed. Review the latest tournament.",
+      );
+
+      // The action and a fingerprint of the exact command. A retry must match this fingerprint.
+      const a = cmd.action;
+      const fingerprint = await digest(JSON.stringify([uid, cmd]));
+
+      // This request number was already saved. Accept it only for the same command.
+      if (saved.exists()) {
+        requireState(
+          saved.get("fingerprint") === fingerprint,
+          "Request number already used.",
+        );
+        tx.update(ref, {
+          pendingAt: deleteField(),
+          result: saved.get("revision"),
+          handledAt: serverTimestamp(),
+        });
+        return { id, revision: saved.get("revision") as number, fingerprint };
+      }
+
+      // The tournament state before this command. Use a blank state if none exists yet.
+      const before = record.exists() ? (record.data() as State) : blank();
+
+      // The command must be for the current week and the revision the player saw.
+      const sameWeek = cmd.week === before.monday;
+      requireState(
+        sameWeek &&
+          (before.revision === cmd.revision ||
+            (role === "player" &&
+              (["join", "confirm", "respond", "settlementChoice"].includes(
+                a.kind,
+              ) ||
+                (a.kind === "swap" &&
+                  before.phase === "Playing" &&
+                  before.playerRevisions?.[uid] === cmd.revision)))),
+        "The event changed. Check the latest information and try again.",
+      );
+
+      // The request time from the server clock, in whole milliseconds.
+      const at = Math.floor(request.get("at").toMillis());
+
+      // Test-only actions are blocked outside the accelerated test run.
+      if (!accelerated)
+        requireState(!["fill", "confirmSamples"].includes(a.kind));
+
+      // A prepay receipt is saved under a hash of its reference, so a reuse is caught.
+      const registry =
+        a.kind === "prepay"
+          ? doc(db, "advanceReceipts/" + (await digest(a.reference)))
+          : undefined;
+
+      // Only organisers and staff take advance payments. The reference must be a unique receipt.
+      if (a.kind === "prepay" && registry) {
+        requireState(
+          ["organiser", "staff"].includes(role) &&
+            !a.reference.startsWith("CASH-") &&
+            !a.reference.startsWith("CREDIT-"),
+          "Use a unique advance receipt number.",
+        );
+        // A used receipt must belong to the same player and week, and must already be on the ledger.
+        const prior = await tx.get(registry);
+        if (prior.exists()) {
+          requireState(
+            prior.get("week") === before.monday &&
+              prior.get("player") === before.seats[a.seat] &&
+              before.payments?.some(
+                (p) =>
+                  p.reference === a.reference &&
+                  p.seat === a.seat &&
+                  p.state === "Received",
+              ),
+            "Receipt already allocated. Check the ledger.",
+          );
+          const originalId = z.uuid().parse(prior.get("operation"));
+          const original = await tx.get(doc(db, "operations/" + originalId));
+          requireState(
+            original.get("action.kind") === "prepay" &&
+              original.get("action.reference") === a.reference &&
+              original.get("week") === before.monday &&
+              prior.get("amount") === 100,
+            "The original payment could not be verified. Check the ledger.",
+          );
+          tx.update(ref, {
+            pendingAt: deleteField(),
+            result: before.revision,
+            handledAt: serverTimestamp(),
+          });
+          return {
+            id: originalId,
+            revision: original.get("revision") as number,
+            fingerprint: original.get("fingerprint") as string,
+          };
+        }
+      }
+
+      // A swap needs both players' consent. Check both signed requests and their payments.
+      if (a.kind === "reviewSwap" && a.approve) {
+        const r = before.proposals?.find((v) => v.proposal === a.proposal);
+        requireState(
+          role === "organiser" && r?.request && r.consent,
+          "Both authenticated consents are required.",
+        );
+        // Load both original requests and both players. The proof below needs all of them.
+        const [first, second, from, to] = await Promise.all([
+          tx.get(doc(db, "operations/" + r.request)),
+          tx.get(doc(db, "operations/" + r.consent)),
+          tx.get(member(r.first)),
+          tx.get(member(r.second)),
+        ]);
+        // Reconstruct both submitted commands, including the revision each
+        // player saw. A different command must never count as consent.
+        const proof = (
+          uid: string,
+          id: string,
+          revision: number,
+          action: z.infer<typeof command>["action"],
+        ) =>
+          digest(
+            JSON.stringify([
+              uid,
+              command.parse({ id, revision, week: before.monday, action }),
+            ]),
+          );
+        const [offer, consent] = await Promise.all([
+          proof(r.first, r.request, r.requestRevision ?? r.proposal - 1, {
+            kind: "swap",
+            seat: r.right,
+            ...(r.reason ? { reason: r.reason } : {}),
+          }),
+          proof(
+            r.second,
+            r.consent,
+            r.consentRevision ?? (second.get("revision") ?? 1) - 1,
+            { kind: "respond", proposal: r.proposal, accept: true },
+          ),
+        ]);
+        requireState(
+          from.get("role") === "player" &&
+            to.get("role") === "player" &&
+            first.get("fingerprint") === offer &&
+            second.get("fingerprint") === consent &&
+            second.get("ownSeat") === r.right &&
+            second.get("revision") > r.proposal &&
+            second.get("revision") <= before.revision &&
+            first.get("uid") === r.first &&
+            second.get("uid") === r.second &&
+            [first, second].every(
+              (doc) =>
+                doc.get("week") === before.monday &&
+                doc.get("role") === "player",
+            ) &&
+            first.get("revision") === r.proposal &&
+            first.get("action.kind") === "swap" &&
+            first.get("action.seat") === r.right &&
+            first.get("ownSeat") === r.left &&
+            (first.get("action.reason") ?? "") === r.reason &&
+            second.get("action.kind") === "respond" &&
+            second.get("action.accept") === true &&
+            second.get("action.proposal") === r.proposal,
+          "The original swap or its consent could not be verified.",
+        );
+        // Each advance receipt for these two players must be valid. Cash payments are skipped.
+        for (const p of before.payments ?? []) {
+          if (
+            ![r.first, r.second].includes(p.player) ||
+            p.reference.startsWith("CASH-")
+          )
+            continue;
+          const advance = await tx.get(
+            doc(db, "advanceReceipts/" + (await digest(p.reference))),
+          );
+          requireState(
+            advance.get("player") === p.player &&
+              advance.get("week") === before.monday &&
+              advance.get("amount") === 100 &&
+              p.state === "Received",
+            "Verify both advance receipts before approving this exchange.",
+          );
+        }
+      }
+
+      // Finishing needs a rating review that matches the current revision.
+      const reviewed =
+        a.kind === "finish" ? await tx.get(view("ratings")) : undefined;
+      if (a.kind === "finish")
+        requireState(
+          role === "organiser" &&
+            reviewed?.get("revision") === before.revision &&
+            reviewed.get("week") === before.monday,
+          "Verify the current rating history before finishing.",
+        );
+
+      // Ratings follow every recorded frame. Replaying from the full state means a
+      // corrected or removed frame is undone on the next publication.
+      const autoRate =
+        ["approve", "vacancy", "bye", "finalReview"].includes(a.kind) ||
+        ["Playing", "Reconciliation"].includes(before.phase);
+
+      // Older weeks are needed only when ratings are rebuilt.
+      const archives =
+        autoRate || ["release", "draw", "rebuild", "finish"].includes(a.kind)
+          ? await priorEvents(
+              db,
+              before.monday,
+              worker && !["rebuild", "finish"].includes(a.kind),
+            )
+          : [];
+
+      // Apply the command to the current state. The result is the new tournament state.
+      const after = apply(
+        before,
+        uid,
+        role,
+        a,
+        accelerated ? undefined : at,
+        cmd.id,
+        archives,
+        at,
+      );
+
+      // Record the revision each side saw on the swap proposal.
+      if (a.kind === "swap" || (a.kind === "respond" && a.accept)) {
+        const proposal = after.proposals?.find(
+          (r) => r.request === cmd.id || r.consent === cmd.id,
+        );
+        requireState(!!proposal);
+        if (a.kind === "swap") proposal.requestRevision = cmd.revision;
+        else proposal.consentRevision = cmd.revision;
+      }
+
+      // A role change needs the target member. Load them so the change can be checked.
+      const target =
+        a.kind === "role" ? await tx.get(member(a.target)) : undefined;
+      if (a.kind === "role")
+        requireState(target?.exists() && target.get("role") !== a.role);
+
+      // The top-ten list is rebuilt only for actions that change the standings.
+      const leaders = ["release", "rebuild", "finish"].includes(a.kind)
+        ? topTen([...archives, after])
+        : undefined;
+
+      // The rating report is rebuilt only when ratings can change. Otherwise it stays null.
+      const report =
+        autoRate || a.kind === "rebuild" || a.kind === "finish"
+          ? rebuild(
+              [
+                ...archives.filter((h) =>
+                  ["Complete", "Abandoned"].includes(h.phase),
+                ),
+                after,
+              ],
+              true,
+            ).report
+          : null;
+
+      // The review must still match the rebuilt report. If not, the organiser must review again.
+      if (reviewed)
+        requireState(
+          equal(reviewed.data(), {
+            ...report,
+            week: before.monday,
+            revision: before.revision,
+          }),
+          "Rating history changed. Review the balances again.",
+        );
+
+      // Every saved change moves the revision forward by one.
+      after.revision = before.revision + 1;
+
+      // Warning documents have their own private listeners and survive rollover.
+      // Turn the report into the stored rating view, and fingerprint it for later checks.
+      const ratingData =
+        report &&
+        ratingReport.parse({
+          ...report,
+          week: after.monday,
+          revision: after.revision,
+        });
+      const ratingHash =
+        ratingData && (await digest(JSON.stringify(ratingData)));
+      for (const payment of after.payments ?? []) {
+        if (!before.payments?.some((p) => p.player === payment.player))
+          payment.receivedAt = at;
+      }
+
+      // Personal statements are written only for players whose record changed.
+      const priorRecords = personalRecords(before);
+      const statements = Array.from(personalRecords(after))
+        .filter(
+          ([player, row]) =>
+            !equal(priorRecords.get(player), row) ||
+            a.kind === "finish" ||
+            a.kind === "rebuild",
+        )
+        .map(([player, row]) => ({
+          player,
+          value: statement.parse({ ...row, revision: after.revision }),
+        }));
+
+      // Warnings are prepared now and written later, in this same transaction.
+      const warnings = await prepareWarnings(
+        tx,
+        db,
+        before,
+        after,
+        a,
+        role,
+        id,
+      );
+      const fixture = before.fixtures[before.current];
+
+      // The short activity line for each action. Every action kind needs an entry here.
+      const description: Record<typeof a.kind, string> = {
+        vacancy: "Vacancy confirmed",
+        bye: "Bye approved",
+        finalReview:
+          a.kind === "finalReview" && a.winner
+            ? "Final walkover approved"
+            : "Tournament abandoned",
+        settlementChoice:
+          a.kind === "settlementChoice"
+            ? "Player chose " + a.choice.toLowerCase()
+            : "",
+        recordSettlement:
+          a.kind === "recordSettlement"
+            ? "Organiser recorded " + a.choice.toLowerCase() + " choice"
+            : "",
+        recheck: "Arrival corrected",
+        correctWarning: "No-show warning corrected",
+        attendance:
+          a.kind === "attendance" && a.cashReceived
+            ? "R100 received and arrival recorded"
+            : "Arrival recorded",
+        swap: "Swap requested",
+        respond: "Swap response",
+        reviewSwap:
+          a.kind === "reviewSwap" && a.approve
+            ? "Swap approved"
+            : "Swap rejected",
+        prepay: "Advance cash received",
+        withdraw: "Place released to reserve",
+        decline:
+          a.kind === "decline" && a.qualifier
+            ? "Offer declined · " + a.qualifier
+            : "Left reserve list",
+        cancel: "Tournament cancelled",
+        refund: "Cash returned",
+        incident: "Incident reported",
+        resolve: "Incident reviewed",
+        rebuild: "Ratings verified",
+        break: "First break",
+        timeout: "Match clock expired",
+        lag: "Lag decision",
+        resume: "Play resumed",
+        correction: "Last frame removed",
+        start: "Registration created",
+        role: "Role changed",
+        join: "Entry received",
+        fill: "Test field filled",
+        draw: "Draw prepared",
+        release: "Draw published",
+        confirm: "Place confirmed",
+        confirmSamples: "Sample places confirmed",
+        reoffer: "Expired places reoffered",
+        lock: "Draw locked",
+        approve: "Result approved",
+        finish: "Cash reconciled",
+        check: "Attendance recorded",
+        cash: "R100 received",
+        frame: "Frame recorded",
+      };
+
+      // Extra detail for the activity line, such as the fixture or the player.
+      const context =
+        a.kind === "role"
+          ? a.role + " · " + target?.get("email")
+          : a.kind === "attendance"
+            ? before.fixtures[a.fixture].id +
+              " · " +
+              before.fixtures[a.fixture][a.side]
+            : a.kind === "prepay"
+              ? before.fixtures[Math.floor(a.seat / 2)].id +
+                " · " +
+                before.entries.find((e) => e.player === before.seats[a.seat])
+                  ?.name
+              : fixture &&
+                  before.phase === "Playing" &&
+                  !["swap", "respond", "reviewSwap", "rebuild"].includes(a.kind)
+                ? fixture.id + ("side" in a ? " · " + fixture[a.side] : "")
+                : "";
+
+      // Put the new line at the top of the activity list. Keep only the latest 15.
+      after.activity = [
+        description[a.kind] +
+          (context ? " · " + context : "") +
+          " · #" +
+          after.revision,
+        ...(after.activity ?? []),
+      ].slice(0, 15);
+
+      // Check that the new state is valid before anything is written.
+      verify(after);
+
+      // Short labels for the views. The staff view is hidden after the event ends.
+      const summary = after.monday
+        ? after.monday + " · " + after.phase
+        : "Ready for tournament setup";
+
+      // All staff share one desk. The staff projection does not depend on the account.
+      const staffDesk = [
+        "Setup",
+        "Complete",
+        "Abandoned",
+        "Cancelled",
+      ].includes(after.phase)
+        ? undefined
+        : deskView.parse(project(after, "staff", uid));
+      const admin = deskView.parse(project(after, "organiser", uid));
+
+      // The public bracket is published only when it changed, or when the phase changed.
+      const publicData = publicBoard(after);
+      const publish =
+        before.phase !== after.phase || !equal(publicBoard(before), publicData);
+
+      // Players who need a new desk. Sample players are left out.
+      const players = new Set(
+        [...before.entries, ...after.entries]
+          .filter((e) => !e.sample)
+          .map((e) => e.player),
+      );
+
+      // Credit holders who were real players also need a desk update.
+      for (const credit of [
+        ...(before.credits ?? []),
+        ...(after.credits ?? []),
+      ])
+        if (
+          ![...before.entries, ...after.entries].some(
+            (e) => e.player === credit.player && e.sample,
+          )
+        )
+          players.add(credit.player);
+      if (a.kind === "role") {
+        if (a.role === "player") players.add(a.target);
+        else players.delete(a.target);
+      }
+
+      // Build each player's new desk. Skip players whose view did not change.
+      const updates = Array.from(players)
+        .filter(
+          (player) =>
+            before.phase !== after.phase ||
+            after.phase !== "Playing" ||
+            a.kind === "role" ||
+            !equal(
+              operationsView(before, "player", player),
+              operationsView(after, "player", player),
+            ),
+        )
+        .map((player) => ({
+          player,
+          desk: deskView.parse(project(after, "player", player)),
+        }));
+
+      // During play an unrelated frame does not rewrite every player's desk.
+      // Accept an exchange only against the latest revision sent to that player.
+      if (after.phase === "Playing") {
+        after.playerRevisions = {
+          ...after.playerRevisions,
+          ...Object.fromEntries(
+            updates.map(({ player }) => [player, after.revision]),
+          ),
+        };
+      } else delete after.playerRevisions;
+
+      // No domain decisions or parsing beyond this point. The entire publication is atomic.
+      warnings.write();
+
+      // A role change updates the member. Moving away from player removes their entry.
+      if (a.kind === "role") {
+        tx.update(member(a.target), { role: a.role });
+        if (a.role !== "player") tx.delete(entry(a.target));
+      }
+
+      // Save the prepay receipt, so the same reference cannot be used again.
+      if (registry && a.kind === "prepay")
+        tx.set(registry, {
+          week: after.monday,
+          player: after.seats[a.seat],
+          amount: 100,
+          operation: id,
+          at: serverTimestamp(),
+        });
+
+      // The prize pot view is written when the week or the pot changes.
+      if (
+        after.monday &&
+        (after.monday !== before.monday ||
+          before.pot !== after.pot ||
+          !record.get("potPublished"))
+      )
+        tx.set(view("prizes"), { monday: after.monday, pot: after.pot });
+      if (leaders)
+        tx.set(view("topTen"), { players: leaders, revision: after.revision });
+      if (ratingData) tx.set(view("ratings"), ratingData);
+
+      // Each changed personal statement is merged into that player's own record.
+      for (const { player, value } of statements)
+        tx.set(
+          doc(db, base + "/statements/" + player),
+          { [after.monday]: value },
+          { mergeFields: [new FieldPath(after.monday)] },
+        );
+
+      // A new tournament keeps a copy of the old week in history.
+      if (a.kind === "start" && before.monday)
+        tx.set(doc(db, "history/" + before.monday), before);
+
+      // Save the tournament state and the audit entry under this week.
+      const week = after.monday || "setup";
+      tx.set(control, {
+        ...after,
+        lastOperation: id,
+        potPublished: !!after.monday,
+      });
+      tx.set(doc(db, base + "/weeks/" + week + "/audit/" + id), {
+        description: after.activity![0],
+        reason: "reason" in a ? (a.reason ?? "") : "",
+        role,
+        actor: grant.get("email"),
+        revision: after.revision,
+        at: serverTimestamp(),
+      });
+
+      // The receipt lets a later check confirm that this exact command was saved.
+      tx.set(receipt, {
+        uid,
+        role,
+        week,
+        ownSeat: before.seats.indexOf(uid),
+        fingerprint,
+        revision: after.revision,
+        action: a,
+        operator,
+        at: serverTimestamp(),
+        submitted: request.get("at"),
+        ...(warnings.keys.length ? { warnings: warnings.keys } : {}),
+        ...(ratingHash ? { ratingHash } : {}),
+        ...(statements.length
+          ? { statements: statements.map((row) => row.player) }
+          : {}),
+      });
+
+      // Update the staff view, or remove it once the event is over.
+      if (staffDesk) tx.set(view("staff"), { summary, desk: staffDesk });
+      else tx.delete(view("staff"));
+      tx.set(view("organiser"), { summary, desk: admin });
+      for (const { player, desk } of updates)
+        tx.set(entry(player), { summary, desk });
+      if (publish) tx.set(pub, publicData);
+
+      // Clear the pending flag. The request now carries its final result.
+      tx.update(ref, {
+        pendingAt: deleteField(),
+        result: after.revision,
+        handledAt: serverTimestamp(),
+      });
+
+      // Hand the saved result to the check that runs after the commit.
+      return {
+        id,
+        revision: after.revision,
+        fingerprint,
+      };
+    } catch (e) {
+      // Known business errors reject the request. Anything else is thrown again for the retry logic.
+      if (e instanceof DecisionError) return reject(e.message);
+      if (e instanceof z.ZodError)
+        return reject("Check the submitted details and try again.");
+      throw e;
+    }
+  });
+  if (!result) return;
+
+  // The write has already committed. Recovery here must only read, even
+  // when the request slot has since been reused for a different command.
+  await verifyOrRecover(db, result.id, result.revision, result.fingerprint);
+}
+
+// What a check needs: nothing (check the latest), or the id, revision and fingerprint of one save.
+type Publication = [] | [id: string, revision: number, fingerprint: string];
+
+// Checks the saved publication. If it fails, the error explains what to do next.
+export async function verifyOrRecover(db: Firestore, ...expected: Publication) {
+  return retryVerification(
+    () => checkPublication(db, ...expected),
+    expected.length ? "Saved #" + expected[1] + ". " : "Queue paused. ",
+  );
+}
+
+// Runs a check. A quota error stops at once. Other errors get one more try before failing.
+async function retryVerification(check: () => Promise<void>, prefix: string) {
+  try {
+    await check();
+  } catch (first) {
+    try {
+      // A quota refusal needs an explicit recovery check after service resumes.
+      if (limited(first)) throw first;
+      await check();
+    } catch (err) {
+      if (limited(err)) throw new PublicationError(prefix + quotaPause, check);
+      const reason =
+        err instanceof DecisionError
+          ? err.message
+          : "The saved records could not be read back.";
+      throw new PublicationError(
+        prefix + reason + " Do not repeat the action.",
+        check,
+      );
+    }
+  }
+}
+
+// An error that carries the check, so the user can run it again later without resubmitting.
+class PublicationError extends Error {
+  constructor(
+    message: string,
+    readonly check: () => Promise<void>,
+  ) {
+    super(message);
+  }
+}
+
+// Reads the saved records back in one transaction. It confirms they match the saved request.
+export async function checkPublication(
+  db: Firestore,
+  ...expected: Publication
+) {
+  await runTransaction(db, async (tx) => {
+    const event = await tx.get(doc(db, "internal/season"));
+    if (!expected.length && !event.exists()) return;
+    const current = event.data() as State;
+    const id = expected[0] ?? z.uuid().parse(event.get("lastOperation"));
+    const revision = expected[1] ?? current.revision;
+
+    // The receipt must match this revision and fingerprint.
+    const saved = await tx.get(doc(db, "operations/" + id));
+    requireState(
+      saved.get("revision") === revision &&
+        typeof saved.get("fingerprint") === "string" &&
+        (!expected.length || saved.get("fingerprint") === expected[2]) &&
+        (current?.revision !== revision || event.get("lastOperation") === id),
+      "The operation receipt does not match.",
+    );
+    requireState(
+      current && current.revision >= revision,
+      "The tournament revision is behind the receipt.",
+    );
+
+    // The audit entry must exist for the same week and revision.
+    const audit = await tx.get(
+      doc(db, base + "/weeks/" + saved.get("week") + "/audit/" + id),
+    );
+    requireState(
+      audit.get("revision") === revision,
+      "The audit entry does not match the receipt.",
+    );
+
+    // Warnings must still match the receipt, and the current state must pass the rules.
+    await verifyWarnings(tx, db, saved);
+    verify(current);
+
+    // Older retries can legitimately refer to a superseded projection.
+    if (current.revision === revision) {
+      if (saved.get("ratingHash")) {
+        const snapshot = await tx.get(doc(db, base + "/views/ratings"));
+        const data = ratingReport.parse(snapshot.data());
+        requireState(
+          data.revision === revision &&
+            data.week === current.monday &&
+            (await digest(JSON.stringify(data))) === saved.get("ratingHash"),
+          "The saved ratings do not match the replay.",
+        );
+      }
+      const recipients = z
+        .array(z.string())
+        .parse(saved.get("statements") ?? []);
+      if (recipients.length) {
+        const expectedRows = personalRecords(current);
+        for (const uid of recipients) {
+          const record = await tx.get(doc(db, base + "/statements/" + uid));
+          requireState(
+            expectedRows.has(uid) &&
+              equal(record.data()?.[current.monday], {
+                revision,
+                ...expectedRows.get(uid),
+              }),
+            "The player statement does not match the ledger.",
+          );
+        }
+      }
+    }
+
+    // Once a week is set, the prize pot and the public bracket must also match.
+    if (current.monday) {
+      if (event.get("potPublished")) {
+        const summary = await tx.get(doc(db, base + "/views/prizes"));
+        requireState(
+          equal(summary.data(), { monday: current.monday, pot: current.pot }),
+          "The prize pot and tournament records disagree.",
+        );
+      }
+      const published = await tx.get(doc(db, "publicCompetitions/" + eventId));
+      requireState(
+        equal(published.data(), publicBoard(current)),
+        "The bracket and tournament records disagree.",
+      );
+    }
+
+    // A cash receipt for an arrival must match the ledger and the arrival record.
+    if (
+      saved.get("action.kind") === "attendance" &&
+      saved.get("action.cashReceived") &&
+      current.monday === saved.get("week")
+    ) {
+      const pos = saved.get("action.fixture");
+      const side = saved.get("action.side") as "a" | "b";
+      const seat = pos * 2 + (side === "b" ? 1 : 0);
+      const name = current.fixtures[pos][side];
+      requireState(
+        current.payments?.some(
+          (p) =>
+            p.reference ===
+              "CASH-" + current.monday + "-" + pos + "-" + side.toUpperCase() &&
+            p.seat === seat &&
+            p.player === current.seats[seat] &&
+            (current.phase === "Cancelled" ||
+            current.fixtures.at(-1)?.outcome === "Vacancy"
+              ? p.state !== "Received"
+              : p.state === "Received"),
+        ) &&
+          (current.current >= 8 || current.attendance[name] === true),
+        "The cash receipt and arrival do not match.",
+      );
+    }
+
+    // A prepay receipt must match its advance record and this week's payments.
+    if (saved.get("action.kind") === "prepay") {
+      const key = await digest(saved.get("action.reference"));
+      const advance = await tx.get(doc(db, "advanceReceipts/" + key));
+      requireState(
+        advance.get("operation") === id &&
+          advance.get("amount") === 100 &&
+          advance.get("week") === saved.get("week") &&
+          (current.monday !== saved.get("week") ||
+            current.payments?.some(
+              (payment) =>
+                payment.reference === saved.get("action.reference") &&
+                payment.player === advance.get("player"),
+            )),
+        "The cash receipt does not match.",
+      );
+    }
+  });
+}
+
+// Builds the public bracket from the tournament state. Only safe, public fields are kept.
+export function publicBoard(event: State) {
+  return board.parse({
+    published: true,
+    monday: event.monday || undefined,
+    phase: event.phase,
+    // Early phases show no matches. In confirmation, declined seats show as open places.
+    matches: ["Registration", "Draw review", "Cancelled"].includes(event.phase)
+      ? []
+      : event.phase === "Confirmation" && event.declines?.length
+        ? event.fixtures.map((m, i) =>
+            i >= 8
+              ? m
+              : {
+                  ...m,
+                  a: event.declines!.includes(event.seats[i * 2])
+                    ? "Open place"
+                    : m.a,
+                  b: event.declines!.includes(event.seats[i * 2 + 1])
+                    ? "Open place"
+                    : m.b,
+                },
+          )
+        : event.fixtures,
+  });
+}

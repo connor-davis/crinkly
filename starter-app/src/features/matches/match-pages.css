@@ -1,0 +1,680 @@
+/* Styles for the match schedule, match detail and playing rules pages. */
+
+/* Page frame: colours, body font and heading sizes for the match pages. */
+.mp-page {
+  --mp-gold: #d4af37;
+  --mp-gold-text: #ebc96b;
+  --mp-text: #f4f1ea;
+  --mp-muted: #b7b3ac;
+  --mp-line: #000;
+  --mp-panel: #1b1a18;
+  --mp-heading: var(--display, "Arial Narrow", "Roboto Condensed", sans-serif);
+  color: var(--mp-text);
+  font-family: "Inter Variable", Inter, system-ui, sans-serif;
+}
+
+.mp-page h1,
+.mp-page h2,
+.mp-page h3 {
+  margin: 0;
+  font-family: var(--mp-heading);
+  font-weight: 750;
+  letter-spacing: 0.015em;
+  text-transform: uppercase;
+}
+
+.mp-page h1 {
+  font-size: clamp(2.15rem, 5.8vw, 4.4rem);
+  line-height: 0.98;
+}
+
+.mp-page h2 {
+  font-size: clamp(1.22rem, 2.5vw, 1.65rem);
+}
+
+/* Page heading: the title block, kicker line and subtitle at the top of each page. */
+.mp-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0 0 clamp(1.35rem, 4vw, 2.4rem);
+}
+
+.mp-kicker {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin: 0 0 0.7rem;
+  color: var(--mp-gold-text);
+  font-size: 0.73rem;
+  font-weight: 740;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.mp-kicker svg {
+  flex: none;
+}
+
+.mp-subtitle {
+  margin: 0.7rem 0 0;
+  color: var(--mp-muted);
+  font-size: 0.86rem;
+}
+
+/* Filter bar: the date tabs and the round dropdown above the schedule. */
+.mp-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-block-end: 1.4rem;
+}
+
+.mp-dates {
+  display: grid;
+  grid-template-columns: 1.35fr repeat(5, 1fr);
+  flex: 1 1 24rem;
+  min-width: 0;
+  border: 1px solid var(--mp-line);
+  border-radius: 0.7rem;
+  background: var(--mp-panel);
+}
+
+.mp-dates button {
+  display: grid;
+  place-content: center;
+  min-height: 3.5rem;
+  padding: 0.35rem 0.1rem;
+  border-block-end: 2px solid transparent;
+  color: var(--mp-muted);
+  cursor: pointer;
+  text-align: center;
+}
+
+.mp-dates button:first-child {
+  border-radius: 0.65rem 0 0 0.65rem;
+}
+.mp-dates button:last-child {
+  border-radius: 0 0.65rem 0.65rem 0;
+}
+.mp-dates button + button {
+  border-inline-start: 1px solid var(--mp-line);
+}
+.mp-dates button:hover {
+  background: #28251f;
+}
+.mp-dates button[aria-pressed="true"] {
+  border-block-end-color: var(--color-border);
+  background: #322a19;
+  color: var(--mp-gold-text);
+}
+.mp-dates button span {
+  font-size: 0.68rem;
+  font-weight: 650;
+}
+.mp-dates button b {
+  font: 700 1.25rem/1.1 var(--mp-heading);
+}
+
+.mp-round-filter {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.mp-round-filter > svg {
+  position: absolute;
+  pointer-events: none;
+  color: var(--mp-muted);
+}
+
+.mp-round-filter > svg:first-child {
+  inset-inline-start: 0.75rem;
+}
+.mp-round-filter > svg:last-child {
+  inset-inline-end: 0.75rem;
+}
+
+.mp-round-filter [data-slot="select-trigger"] {
+  appearance: none;
+  min-height: 2.75rem;
+  padding: 0 2.3rem;
+  border: 1px solid var(--mp-line);
+  border-radius: 0.55rem;
+  background: var(--mp-panel);
+  color: var(--mp-text);
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+
+/* Schedule list: one card per day, each with its fixtures. */
+.mp-schedule {
+  display: grid;
+  gap: 1rem;
+}
+
+.mp-day {
+  border: 1px solid var(--mp-line);
+  border-radius: 0.75rem;
+  background: var(--mp-panel);
+}
+
+.mp-day-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.4rem 1rem;
+  padding: 0.82rem clamp(0.75rem, 2.5vw, 1.3rem);
+  border-radius: 0.7rem 0.7rem 0 0;
+  background: #24221e;
+}
+
+.mp-day-heading h2 span {
+  color: var(--mp-gold-text);
+}
+.mp-day-heading > span {
+  color: var(--mp-muted);
+  font-size: 0.73rem;
+}
+.mp-day ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Fixture rows: one line per match with its time, players, status and arrow. */
+.mp-fixture {
+  display: grid;
+  grid-template-columns: minmax(3rem, 0.21fr) minmax(0, 1fr) auto auto;
+  gap: clamp(0.45rem, 2vw, 1.15rem);
+  align-items: center;
+  padding: 0.82rem clamp(0.75rem, 2.5vw, 1.3rem);
+  border-block-start: 1px solid var(--mp-line);
+  min-height: 4.3rem;
+}
+
+.guestFrame .mp-fixture {
+  grid-template-columns: minmax(3rem, 0.21fr) minmax(0, 1fr) auto;
+}
+.guestFrame .mp-fixture-arrow {
+  display: none;
+}
+.mp-fixture[href]:hover {
+  background: #25231e;
+}
+.mp-day li:last-child .mp-fixture {
+  border-radius: 0 0 0.7rem 0.7rem;
+}
+.mp-fixture-time {
+  display: grid;
+  gap: 0.12rem;
+  align-content: center;
+}
+.mp-fixture-time > .mp-start {
+  font-size: 0.86rem;
+  font-weight: 720;
+  color: var(--mp-text);
+}
+.mp-fixture-time > span {
+  font-size: 0.7rem;
+  color: var(--mp-muted);
+}
+.mp-fixture-players {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.mp-fixture-players > span {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.mp-fixture-players strong {
+  min-width: 1.15ch;
+  text-align: end;
+}
+.mp-fixture-arrow {
+  color: var(--mp-muted);
+}
+.mp-fixture:hover .mp-fixture-arrow {
+  color: var(--mp-gold-text);
+}
+
+/* Status badges: the coloured label that shows each match state. */
+.mp-status {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.33rem;
+  width: max-content;
+  padding: 0.27rem 0.48rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.28rem;
+  background: #262522;
+  color: #e0ddd6;
+  font-size: 0.68rem;
+  font-weight: 680;
+  line-height: 1.1;
+}
+
+.mp-status::before {
+  content: "";
+  width: 0.33rem;
+  height: 0.33rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+.mp-status[data-status="Provisional"] {
+  color: #f3ce75;
+  background: #3a2e18;
+  border-color: var(--color-border);
+}
+.mp-status[data-status="Approved"] {
+  color: #b2e2c4;
+  background: #213229;
+  border-color: var(--color-border);
+}
+
+/* Empty state: the box shown when there is nothing to list. */
+.mp-empty {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+  padding: 1.25rem;
+  border: 1px solid var(--mp-line);
+  border-radius: 0.75rem;
+  background: var(--mp-panel);
+  color: var(--mp-muted);
+}
+
+/* Links: the back link and the text links on the match pages. */
+.mp-back,
+.mp-text-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 2.75rem;
+  color: var(--mp-gold-text);
+  font-size: 0.84rem;
+  font-weight: 650;
+}
+
+.mp-back {
+  margin: -0.4rem 0 0.7rem;
+}
+.mp-back:hover,
+.mp-text-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.24em;
+}
+
+/* Scoreboard: the score panel at the top of a match page, with both players and the tally. */
+.mp-scoreboard {
+  border: 1px solid var(--color-border);
+  border-top: 2px solid var(--color-border);
+  border-radius: 0.8rem;
+  background: #1c1d20;
+}
+
+.mp-score-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.95rem clamp(0.8rem, 3vw, 1.5rem);
+  color: var(--mp-muted);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.mp-duel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(0.45rem, 2.4vw, 1.5rem);
+  padding: clamp(0.9rem, 3vw, 2rem) clamp(0.75rem, 4vw, 2.5rem);
+}
+
+.mp-player {
+  font: 700 clamp(1.15rem, 4vw, 2.9rem)/1.05 var(--mp-heading);
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.mp-player:first-child {
+  text-align: end;
+}
+
+.mp-tally {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(0.25rem, 1.6vw, 0.7rem);
+  font: 750 clamp(2.2rem, 8vw, 5.4rem)/1 var(--mp-heading);
+  white-space: nowrap;
+}
+
+.mp-tally-divider {
+  color: var(--mp-gold);
+  font-size: 0.43em;
+}
+
+.mp-score-bottom {
+  display: grid;
+  place-items: center;
+  padding: 0.85rem;
+  border-block-start: 1px solid var(--color-border);
+  color: var(--mp-gold-text);
+  font-size: 0.82rem;
+  text-align: center;
+}
+
+.mp-score-bottom span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.mp-score-bottom svg {
+  flex: none;
+}
+
+/* Match information: the list with the date, start time and check-in details. */
+.mp-match-info {
+  margin-block-start: 1.7rem;
+}
+.mp-match-info dl {
+  margin: 0.8rem 0 0.4rem;
+  border-block-end: 1px solid var(--mp-line);
+}
+
+.mp-match-info dl > div {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 0.6fr) minmax(0, 1fr);
+  gap: 0.5rem 0.7rem;
+  align-items: baseline;
+  padding: 0.8rem 0.2rem;
+  border-block-start: 1px solid var(--mp-line);
+}
+
+.mp-match-info dl svg {
+  align-self: start;
+  color: var(--mp-gold-text);
+}
+.mp-match-info dt {
+  color: var(--mp-muted);
+  font-size: 0.83rem;
+}
+.mp-match-info dd {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 640;
+}
+.mp-match-info dd small {
+  display: block;
+  margin-block-start: 0.15rem;
+  color: var(--mp-muted);
+  font-size: 0.73rem;
+  font-weight: 420;
+}
+
+/* Rulebook edition switch: the Player, Staff and Organiser toggle. */
+.bookEditions[data-slot="toggle-group"] {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  width: 100%;
+  border: 1px solid black;
+  background: #191a1d;
+  border-radius: 8px;
+  padding: 3px;
+  margin-bottom: 12px;
+}
+.bookEditions [data-slot="toggle-group-item"] {
+  font-size: 13px;
+  padding-inline: 4px;
+  min-height: 42px;
+  border-radius: 5px;
+  color: #d2d4db;
+}
+.bookEditions [data-state="on"] {
+  color: var(--gold);
+  background: #332d20;
+}
+/* Rulebook layout: the page grid, which becomes two columns on wide screens. */
+.bookLayout {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+/* Contents list: the chapter links down the side, hidden on small screens. */
+.bookIndex,
+.bookPrint {
+  display: none;
+}
+.bookReader,
+.bookIndex {
+  padding: 0;
+  gap: 0;
+  box-shadow: none;
+  min-width: 0;
+  border: 1px solid var(--color-border);
+}
+.bookIndex a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 49px;
+  padding: 11px 16px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.bookIndex a + a {
+  border-top: 1px solid var(--color-border);
+}
+.bookIndex a span {
+  font: 700 18px var(--display);
+  color: var(--muted);
+}
+.bookIndex a:hover {
+  background: #242528;
+}
+.bookIndex a[aria-current="page"] {
+  background: #302b1f;
+  color: var(--gold);
+}
+.bookIndex a[aria-current="page"] span {
+  color: inherit;
+}
+.bookIndex a:first-child {
+  border-radius: 11px 11px 0 0;
+}
+.bookIndex a:last-child {
+  border-radius: 0 0 11px 11px;
+}
+/* Page text: padding, font size and headings for each rulebook page. */
+.bookPage,
+.bookControls {
+  padding: clamp(16px, 2.5vw, 38px);
+}
+.bookPage {
+  font-size: clamp(14px, 1.05vw, 17px);
+  line-height: 1.6;
+}
+/* Page meta: the small label line at the top of each rulebook page. */
+.bookMeta,
+.bookControls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bookMeta {
+  color: var(--gold);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.bookPage svg {
+  width: 100%;
+  height: 3px;
+  margin: 12px 0 22px;
+}
+.bookPage h2 {
+  font-size: clamp(28px, 2.4vw, 44px);
+}
+.bookPage h3 {
+  margin: 1.15em 0 0.25em;
+  font-weight: 680;
+  font-size: 1.06em;
+}
+.bookPage p {
+  color: #c5c7ce;
+  max-width: 78ch;
+}
+.bookPage .bookLead {
+  color: #f3f3f3;
+  margin-top: 0.55em;
+  font-size: 1.08em;
+}
+/* Rule rows: the label and text pairs shown inside a rulebook page. */
+.bookRows {
+  border: 1px solid var(--color-border);
+  margin-top: 1.25em;
+  border-radius: 6px;
+  background: #222327;
+}
+.bookRows > div {
+  display: grid;
+  gap: 4px;
+  padding: 0.6em 1em;
+  font-size: 0.94em;
+}
+.bookRows > div + div,
+.bookControls {
+  border-top: 1px solid var(--color-border);
+}
+.bookRows dt {
+  font-weight: 620;
+}
+.bookRows dd {
+  color: #d0d2d6;
+}
+/* Page controls: the previous and next buttons at the foot of the page. */
+.bookControls {
+  padding-block: 16px;
+}
+.bookControls a {
+  min-height: 44px;
+}
+.bookControls a:last-child {
+  margin-left: auto;
+}
+/* Responsive: wider rule rows on tablets and larger screens. */
+@media (min-width: 640px) {
+  .bookRows > div {
+    grid-template-columns: 1fr 1.3fr;
+  }
+}
+/* Responsive: the two-column book with a sticky contents list on large desktops. */
+@media (min-width: 1080px) {
+  .bookLayout {
+    grid-template-columns: clamp(265px, 21vw, 350px) minmax(0, 1fr);
+    gap: 2vw;
+  }
+  .bookChoice {
+    display: none;
+  }
+  .bookIndex {
+    display: flex;
+  }
+  .bookLayout > nav {
+    position: sticky;
+    top: 90px;
+  }
+}
+/* Motion: the chapter fade-in, only for people who allow animation. */
+@media (prefers-reduced-motion: no-preference) {
+  .bookReader article {
+    animation: chapterIn 0.22s ease-out;
+  }
+  @keyframes chapterIn {
+    from {
+      opacity: 0.4;
+      transform: translateY(5px);
+    }
+  }
+}
+/* Print: hides the app chrome and prints the full rulebook as plain pages. */
+@media print {
+  body:has(.playerBook)
+    .appFrame
+    :is(.contentColumn, .pageScroll, #page-viewport, #page-viewport > div) {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  body:has(.playerBook) .pageScroll .playerBook > :not(.bookPrint) {
+    display: none;
+  }
+
+  body:has(.playerBook),
+  body:has(.playerBook)
+    :is(.appFrame, .guestFrame, .contentColumn, .scene, #root) {
+    display: block;
+    margin: 0;
+    padding: 0;
+    height: auto;
+    min-height: 0;
+    width: auto;
+    overflow: visible;
+    background: white;
+    color: black;
+  }
+  body:has(.playerBook)
+    :is(
+      .navRail,
+      .topLine,
+      .pageFoot,
+      .scene > :not(.playerBook),
+      .contentColumn > :not(.pageScroll)
+    ),
+  .playerBook > :not(.bookPrint) {
+    display: none;
+  }
+  .bookPrint {
+    display: block;
+  }
+  .bookPage {
+    padding: 8mm;
+    font:
+      11pt/1.45 Arial,
+      sans-serif;
+  }
+  .bookPage + .bookPage {
+    break-before: page;
+  }
+  .bookPage :is(p, dd, .bookMeta, .bookLead) {
+    color: black;
+  }
+  .bookPage .bookMeta:before {
+    content: "Crinkly Waterfall";
+  }
+  .bookRows {
+    background: white;
+  }
+  .bookRows > div {
+    grid-template-columns: 1fr 1.4fr;
+  }
+}

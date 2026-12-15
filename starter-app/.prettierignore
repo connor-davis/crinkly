@@ -1,0 +1,4 @@
+# Built by the TanStack router plugin.
+src/routeTree.gen.ts
+# Private files.
+**/*.local.*

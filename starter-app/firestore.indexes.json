@@ -1,0 +1,260 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    {
+      "collectionGroup": "statements",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "advanceReceipts",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "applications",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "audit",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "audit",
+      "fieldPath": "revision",
+      "indexes": [
+        {
+          "order": "DESCENDING",
+          "queryScope": "COLLECTION"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "duties",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "duties",
+      "fieldPath": "desk",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "entries",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "entries",
+      "fieldPath": "desk",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "handbooks",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "history",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "history",
+      "fieldPath": "activity",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "history",
+      "fieldPath": "attendance",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "history",
+      "fieldPath": "entries",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "history",
+      "fieldPath": "fixtures",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "history",
+      "fieldPath": "frames",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "history",
+      "fieldPath": "incidents",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "history",
+      "fieldPath": "payments",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "history",
+      "fieldPath": "phase",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "history",
+      "fieldPath": "proposals",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "internal",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "internal",
+      "fieldPath": "activity",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "internal",
+      "fieldPath": "attendance",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "internal",
+      "fieldPath": "entries",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "internal",
+      "fieldPath": "fixtures",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "internal",
+      "fieldPath": "frames",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "internal",
+      "fieldPath": "incidents",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "internal",
+      "fieldPath": "payments",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "internal",
+      "fieldPath": "proposals",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "members",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "members",
+      "fieldPath": "picture",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "members",
+      "fieldPath": "role",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "noShowWarnings",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "noShowWarnings",
+      "fieldPath": "player",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "operations",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "operations",
+      "fieldPath": "action",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "publicCompetitions",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "publicCompetitions",
+      "fieldPath": "matches",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "requests",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "requests",
+      "fieldPath": "action",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "requests",
+      "fieldPath": "pendingAt",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "settings",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "settings",
+      "fieldPath": "code",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "views",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "views",
+      "fieldPath": "desk",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "views",
+      "fieldPath": "players",
+      "indexes": []
+    }
+  ]
+}

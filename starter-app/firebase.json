@@ -1,13 +1,70 @@
 {
-  "firestore": { "rules": "firestore.rules" },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
   "emulators": {
-    "auth": { "host": "127.0.0.1", "port": 19097 },
-    "firestore": { "host": "127.0.0.1", "port": 18587 },
-    "ui": { "enabled": false },
+    "auth": {
+      "host": "127.0.0.1",
+      "port": 19097
+    },
+    "firestore": {
+      "host": "127.0.0.1",
+      "port": 18587
+    },
+    "ui": {
+      "enabled": false
+    },
     "singleProjectMode": true
   },
   "hosting": {
     "public": "dist",
-    "rewrites": [{ "source": "**", "destination": "/index.html" }]
+    "cleanUrls": true,
+    "rewrites": [
+      {
+        "source": "/@(app|practice|privacy|terms|setup|bracket|leaderboard|schedule|matches|rules|tv|account|staff|player|organiser){,/**}",
+        "destination": "/app-shell.html"
+      }
+    ],
+    "trailingSlash": false,
+    "headers": [
+      {
+        "source":"**",
+        "headers":[
+          {"key":"X-Content-Type-Options","value":"nosniff"},
+          {"key":"Referrer-Policy","value":"strict-origin-when-cross-origin"},
+          {"key":"Permissions-Policy","value":"camera=(), microphone=(), geolocation=()"}
+        ]
+      },
+      {
+        "source":"/@(app|account|player|organiser|staff|bracket|schedule|matches|rules|practice|privacy|terms|terms-of-use|tv|setup|leaderboard|guide){,/**}",
+        "headers":[
+          {"key":"X-Frame-Options","value":"DENY"},
+          {"key":"Cache-Control","value":"no-cache"}
+        ]
+      },
+      {
+        "source":"/@(sw.js|manifest.webmanifest|app-shell.html|index.html|robots.txt|sitemap.xml|llms.txt)",
+        "headers":[{"key":"Cache-Control","value":"no-cache"}]
+      },
+      {
+        "source": "**/*.@(woff2|png|webp)",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "public,max-age=86400"
+          }
+        ]
+      },
+      {
+        "source": "/assets/**",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "public,max-age=31536000,immutable"
+          }
+        ]
+      }
+    ]
   }
 }

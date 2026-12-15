@@ -1,0 +1,532 @@
+/* Styles for the workspace screens: layout, panels, forms, scores and responsive breakpoints. */
+.workspace {
+  --ws-gold: #d4af37;
+  --ws-ink: #f4efe3;
+  --ws-muted: #c9c2b5;
+  --ws-edge: #000;
+  --ws-panel: #1c1b18;
+  --ws-field: #151512;
+  width: 100%;
+  min-width: 0;
+  margin-inline: auto;
+  color: var(--ws-ink);
+  font-family: "Inter Variable", Inter, system-ui, sans-serif;
+  line-height: 1.55;
+}
+
+/* Page heading: title and time zone line at the top of each screen. */
+.workspace .ws-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0 0 1rem;
+  border-bottom: 1px solid var(--ws-edge);
+  margin-bottom: 1.1rem;
+}
+
+/* Headings: display font and sizes for titles. */
+.workspace h2,
+.workspace h3 {
+  font-family: var(--display, "Inter Variable", Inter, system-ui, sans-serif);
+  letter-spacing: -0.035em;
+  font-weight: 740;
+  line-height: 1.12;
+}
+
+.workspace .ws-heading h2 {
+  font-size: clamp(2.15rem, 7vw, 3.9rem);
+  margin: 0;
+}
+
+.workspace h2 {
+  font-size: clamp(1.3rem, 3.3vw, 1.68rem);
+  margin: 0 0 0.9rem;
+}
+
+.workspace h3 {
+  font-size: 1.2rem;
+}
+
+.workspace .ws-heading p {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--ws-muted);
+  font-size: 0.8rem;
+  margin: 0;
+}
+
+.workspace .ws-heading svg,
+.workspace .ws-note svg {
+  color: var(--ws-gold);
+  flex: none;
+}
+
+/* Focus: a clear outline for keyboard users. */
+.workspace :focus-visible {
+  outline: 2px solid #f2d280;
+  outline-offset: 3px;
+}
+
+/* Layout: panel grids and cards that hold each screen's content. */
+.workspace .ws-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 0.95rem;
+}
+
+.workspace .ws-panel {
+  min-width: 0;
+  padding: clamp(1rem, 3.3vw, 1.5rem);
+  border: 1px solid var(--ws-edge);
+  border-radius: 12px;
+  background: var(--ws-panel);
+}
+
+.workspace .ws-panel > p,
+.workspace .ws-tool > p {
+  font-size: 0.9rem;
+  color: var(--ws-muted);
+  margin: 0 0 0.8rem;
+}
+
+.workspace .ws-panel > :last-child,
+.workspace .ws-tool > :last-child {
+  margin-bottom: 0;
+}
+
+/* Briefs and action links: highlighted boxes and clickable rows. */
+.workspace .ws-brief {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.9rem;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid var(--ws-edge);
+  border-left: 3px solid var(--color-border);
+  border-radius: 4px 12px 12px 4px;
+  background: #242119;
+  overflow-wrap: anywhere;
+}
+
+.workspace .ws-brief svg {
+  flex: none;
+  color: var(--ws-gold);
+}
+
+.workspace .ws-brief h2 {
+  margin-bottom: 0.3rem;
+}
+
+.workspace .ws-brief p {
+  color: var(--ws-muted);
+  font-size: 0.92rem;
+}
+
+.workspace .ws-actions {
+  padding: 0;
+  margin: 0.7rem 0 0;
+  list-style: none;
+}
+
+.workspace .ws-actions a {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.85rem 0.5rem;
+  border-bottom: 1px solid var(--ws-edge);
+  color: inherit;
+  text-decoration: none;
+}
+
+.workspace .ws-actions a:hover,
+.workspace .ws-fixture:hover,
+.workspace .ws-days button:hover {
+  background: #29261f;
+}
+
+.workspace .ws-actions a > svg {
+  color: var(--ws-gold);
+}
+
+.workspace .ws-action-icon {
+  width: 2.55rem;
+  height: 2.55rem;
+  display: grid;
+  place-items: center;
+  color: var(--ws-gold);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: #272319;
+}
+
+.workspace .ws-actions strong,
+.workspace .ws-actions small {
+  display: block;
+}
+
+.workspace .ws-actions strong {
+  letter-spacing: -0.02em;
+}
+
+.workspace .ws-actions small {
+  color: var(--ws-muted);
+  font-size: 0.81rem;
+}
+
+/* Fact lists: label and value rows. */
+.workspace .ws-facts {
+  display: grid;
+  margin: 0 0 0.85rem;
+}
+
+.workspace .ws-facts div {
+  display: grid;
+  grid-template-columns: minmax(5rem, 0.9fr) minmax(0, 1.15fr);
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.68rem 0;
+  border-top: 1px solid var(--ws-edge);
+  font-size: 0.85rem;
+}
+
+.workspace .ws-facts dt {
+  color: var(--ws-muted);
+}
+
+.workspace .ws-facts dd {
+  margin: 0;
+  font-weight: 610;
+  overflow-wrap: anywhere;
+}
+
+/* Notes: highlighted info boxes with an icon. */
+.workspace .ws-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.62rem;
+  margin-bottom: 1rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: #282318;
+  color: #efe0b7;
+  font-size: 0.84rem;
+}
+
+.workspace .ws-note svg {
+  margin-top: 0.14rem;
+}
+
+.workspace .ws-note p,
+.workspace .ws-note strong {
+  margin: 0;
+}
+
+/* Day picker and fixture list: the buttons and rows for choosing a day and match. */
+.workspace .ws-days {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border-bottom: 1px solid var(--ws-edge);
+}
+
+.workspace .ws-days button {
+  min-height: 44px;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  color: var(--ws-muted);
+  font-size: 0.84rem;
+}
+
+.workspace .ws-days button[aria-pressed="true"] {
+  color: #f2d280;
+  border-color: var(--color-border);
+  font-weight: 680;
+}
+
+.workspace .ws-fixtures > div + div {
+  border-top: 1px solid var(--ws-edge);
+}
+
+.workspace .ws-fixture {
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr) 1.1rem minmax(4.65rem, auto) 1rem;
+  gap: 0.36rem;
+  align-items: center;
+  width: 100%;
+  min-height: 64px;
+  cursor: pointer;
+  padding: 0.55rem 0.15rem;
+  text-align: left;
+  font-size: clamp(0.75rem, 2.6vw, 0.87rem);
+}
+
+.workspace .ws-fixture > span:nth-last-child(2) {
+  grid-column: 4;
+  text-align: end;
+  font-size: 0.73rem;
+  color: var(--ws-muted);
+}
+
+.workspace .ws-fixture > span.ws-provisional {
+  color: #f2d280;
+}
+
+.workspace .ws-fixture strong,
+.workspace .ws-fixture small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.workspace .ws-fixture small,
+.workspace .ws-fixture svg {
+  color: var(--ws-muted);
+}
+
+.workspace .ws-fixture-detail {
+  padding: 0.65rem 0.75rem;
+  background: #25231d;
+  font-size: 0.8rem;
+  color: var(--ws-muted);
+}
+
+/* Form fields: labels, dropdowns, text inputs and tick boxes. */
+.workspace .ws-field {
+  display: grid;
+  min-width: 0;
+  gap: 0.35rem;
+  margin-bottom: 0.85rem;
+  font-size: 0.84rem;
+  font-weight: 650;
+}
+
+.workspace .ws-field [data-slot="select-trigger"],
+.workspace .ws-field input {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 0.6rem 0.7rem;
+  color: var(--ws-ink);
+  background: var(--ws-field);
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  font-size: 1rem;
+  font-weight: 460;
+}
+
+.workspace .ws-checklist {
+  margin-bottom: 0.85rem;
+}
+
+.workspace .ws-check {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.5rem 0;
+  font-size: 0.86rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.workspace .ws-check [data-slot="checkbox"] {
+  accent-color: var(--ws-gold);
+  flex: none;
+  width: 19px;
+  height: 19px;
+}
+
+.workspace .ws-check + [data-slot="button"] {
+  margin-top: 0.55rem;
+}
+
+/* Pairs and tool areas: two-column form rows and nested tool panels. */
+.workspace .ws-pair {
+  display: grid;
+  gap: 0 0.75rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.workspace .ws-tool {
+  margin-top: 0.9rem;
+  min-width: 0;
+}
+
+.workspace .ws-tool h3 {
+  margin-bottom: 0.7rem;
+}
+
+/* Result boxes: the outcome shown after a check or calculation. */
+.workspace .ws-result {
+  margin: 0.72rem 0;
+  padding: 0.65rem 0.85rem;
+  border-left: 2px solid var(--color-border);
+  background: #28251c;
+  overflow-wrap: anywhere;
+}
+
+.workspace .ws-result p {
+  color: var(--ws-muted);
+  font-size: 0.84rem;
+}
+
+/* Match score: the large score line and its divider. */
+.workspace .ws-score {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(0.25rem, 1.5vw, 0.75rem);
+  color: var(--ws-ink);
+  text-align: center;
+}
+
+.workspace .ws-score > :first-child {
+  text-align: end;
+}
+
+.workspace .ws-score > :last-child {
+  text-align: start;
+}
+
+.workspace .ws-score > span {
+  overflow-wrap: anywhere;
+  font-weight: 630;
+  font-size: clamp(0.78rem, 2.5vw, 0.98rem);
+}
+
+.workspace .ws-score strong,
+.workspace .ws-rating strong {
+  font-family: var(--display, "Inter Variable", Inter, system-ui, sans-serif);
+  font-size: clamp(2rem, 7vw, 3.8rem);
+  font-variant-numeric: tabular-nums;
+  font-weight: 740;
+  line-height: 1;
+}
+
+.workspace .ws-score .ws-score-divider {
+  color: #d5bc7d;
+}
+
+.workspace .ws-tool .ws-score-caption {
+  margin: 0.4rem 0 1rem;
+  text-align: center;
+}
+
+/* Frame lists and undo: numbered frames and the actions that go with them. */
+.workspace .ws-frames {
+  margin: 0.8rem 0;
+  padding-left: 1.65rem;
+  list-style: decimal;
+}
+
+.workspace .ws-frames li {
+  padding: 0.4rem 0.1rem;
+  border-top: 1px solid var(--ws-edge);
+}
+
+.workspace .ws-frames li::marker {
+  color: var(--ws-gold);
+}
+
+.workspace .ws-frames small {
+  display: block;
+  color: var(--ws-muted);
+}
+
+.workspace .ws-undo,
+.workspace .ws-related {
+  margin-top: 0.75rem;
+}
+
+/* Button rows and preview lists: wrapped buttons and the draw preview list. */
+.workspace .ws-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.workspace .ws-preview-list {
+  margin: 0 0 1.1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.workspace .ws-preview-list li {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr);
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--ws-edge);
+  padding: 0.4rem 0;
+  font-size: 0.85rem;
+}
+
+.workspace .ws-preview-list strong {
+  color: #efd591;
+}
+
+/* Rating boxes: the two sample rating values. */
+.workspace .ws-rating {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 1rem;
+  border: 1px solid var(--ws-edge);
+  border-radius: 8px;
+}
+
+.workspace .ws-rating div {
+  min-width: 0;
+  padding: 0.7rem 0.5rem;
+  text-align: center;
+}
+
+.workspace .ws-rating div + div {
+  border-left: 1px solid var(--ws-edge);
+}
+
+.workspace .ws-rating span {
+  display: block;
+  color: var(--ws-muted);
+  font-size: 0.84rem;
+  margin-bottom: 0.35rem;
+}
+
+.workspace .ws-rating strong {
+  font-size: clamp(1.4rem, 6vw, 2.6rem);
+  overflow-wrap: anywhere;
+}
+
+/* Registration: removes extra spacing from the sign-up section. */
+.workspace .ws-registration > section {
+  margin: 0;
+}
+
+/* Small phones: single-column form rows. */
+@media (max-width: 390px) {
+  .workspace .ws-registration fieldset > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Wider phones: two-column form pairs. */
+@media (min-width: 520px) {
+  .workspace .ws-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Tablets and up: two-column split layout. */
+@media (min-width: 760px) {
+  .workspace .ws-split {
+    grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  }
+}
+
+/* Reduced motion: no button animations for users who ask for less motion. */
+@media (prefers-reduced-motion: reduce) {
+  .workspace [data-slot="button"] {
+    transition: none;
+  }
+}
