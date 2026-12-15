@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { z } from "zod";
 import { ArrowRight, CalendarDays, ChevronRight } from "lucide-react";
 import { Button } from "../components/ui/button";
+import { OverviewDayCheck } from "../features/tournament/DayCheckCard";
 import { Account } from "../features/account/Account";
 import { Leaderboard } from "../features/bracket/Leaderboard";
 import { Bracket, Mark, PrizeChart } from "../features/bracket/Bracket";
@@ -12,11 +13,9 @@ import { Week } from "../domain/week";
 import {
   bestOf,
   dayName,
-  minutesOf,
   roundSize,
   slots,
   stages,
-  timeOf,
   type Format,
 } from "../domain/format";
 import { eventPath } from "./paths";
@@ -281,6 +280,7 @@ export function Championship() {
                   </p>
                 </div>
               </section>
+              {role === "player" && <OverviewDayCheck />}
               {current && <Live m={current} />}
               {!current && (
                 <div className="eventCall">
@@ -353,9 +353,7 @@ export function Championship() {
                     </div>
                     <div>
                       <dt>{dayName(format.rounds[1].date)} · Check-in</dt>
-                      <dd>
-                        {timeOf(minutesOf(format.rounds[1].start) - 30)} sharp
-                      </dd>
+                      <dd>{format.rounds[1].start} sharp</dd>
                     </div>
                     <div>
                       <dt>Entry per player</dt>

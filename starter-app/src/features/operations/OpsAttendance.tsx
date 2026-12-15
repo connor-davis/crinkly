@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Button } from "../../components/ui/button";
 import { arrivalStatus, useMatchTime } from "../matches/matchTime";
-import { roundSize, roundStart } from "../../domain/format";
+import { roundSize, moment } from "../../domain/format";
 import { formatOf, Panel, type Props } from "./OpsShared";
 
 // The staff arrival list for play. Each match shows check-in, cash-for-entry and absence buttons.
@@ -22,17 +22,48 @@ export function Attendance({ d, send }: Props) {
       </Panel>
     );
 
-  // Once the first round is over, the roll call moves to the second round. The final has none.
+  // Once the qualifiers are over, staff can check arrivals for every later round.
   const first = roundSize(format, 0);
   const friday = d.current >= first;
   const start = friday ? first : 0;
 
   return (
     <>
+      {!!d.venueReserves?.length && (
+        <Panel title="Reserves here">
+          <p>
+            Check in reserves at the venue. Record their entry fee once they
+            have a place.
+          </p>
+          {d.venueReserves
+            .filter(
+              (r) =>
+                !now ||
+                (now >= moment(r.date, "00:00") &&
+                  now < moment(r.date, "23:59")),
+            )
+            .map((r) => (
+              <div className="checkLine" key={r.uid + r.date}>
+                <strong>{r.name}</strong>
+                {r.here ? (
+                  <span>Here</span>
+                ) : (
+                  <Button
+                    onClick={() =>
+                      send({ kind: "reserveHere", uid: r.uid, date: r.date })
+                    }
+                  >
+                    Check in
+                  </Button>
+                )}
+              </div>
+            ))}
+        </Panel>
+      )}
       {d.fixtures
-        .slice(start, friday ? roundStart(format, 2) : first)
+        .slice(start, friday ? undefined : first)
         .map((m, i) => ({ m, pos: start + i }))
-        .filter(({ m }) => m.id !== "Final" && m.outcome !== "Bye")
+        .filter(({ m }) => m.status !== "Approved")
         .map(({ m, pos }) => {
           const checkIn = arrivalStatus(d.monday, pos, now, format, m);
           return (
@@ -41,7 +72,7 @@ export function Attendance({ d, send }: Props) {
               {(["a", "b"] as const).map((side) => {
                 const seat = pos * 2 + (side === "b" ? 1 : 0);
                 const name = m[side];
-                const paid = d.paid.includes(name);
+                const paid = format.fee === 0 || d.paid.includes(name);
                 const credit = !friday && d.creditArrivals?.includes(name);
                 const present = d.attendance[name];
                 const empty = m.empty?.includes(side);
@@ -75,7 +106,29 @@ export function Attendance({ d, send }: Props) {
                     {empty ? (
                       <span>Empty place</span>
                     ) : present !== undefined ? (
-                      <span>{present ? "Present" : "Absent"}</span>
+                      <div className="grid gap-2">
+                        <span>{present ? "Present" : "Absent"}</span>
+                        {present && !paid && pos === d.current && (
+                          <Button onClick={() => select(seat)}>
+                            Record entry cash
+                          </Button>
+                        )}
+                        {present && !paid && confirming === seat && (
+                          <>
+                            <p>
+                              Have you received {fee} from {name}?
+                            </p>
+                            <Button
+                              onClick={() => {
+                                select(undefined);
+                                send({ kind: "cash", side });
+                              }}
+                            >
+                              Confirm {fee} received
+                            </Button>
+                          </>
+                        )}
+                      </div>
                     ) : confirming === seat &&
                       !paid &&
                       !credit &&

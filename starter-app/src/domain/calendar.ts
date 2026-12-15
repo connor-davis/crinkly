@@ -16,6 +16,9 @@ const day = 86400000,
   hour = 3600000,
   minute = 60000;
 
+// Staff get ten minutes to record arrivals before the processor settles a no-show.
+export const autoSettleGrace = 10 * minute;
+
 // Works out every deadline and match time for the tournament whose first qualifier week starts on `monday`.
 // It refuses any date that is not a Monday, because the registration windows depend on it.
 // Without a format it uses today's week.
@@ -60,9 +63,7 @@ export function calendar(monday: string, format?: Format) {
     // Every match after the qualifiers: its kickoff, its end and the roll call before the first of the round.
     knockouts: knockouts.map((k) => ({
       ...k,
-      arrival:
-        moment(plan.rounds[k.round].date, plan.rounds[k.round].start) -
-        30 * minute,
+      arrival: moment(plan.rounds[k.round].date, plan.rounds[k.round].start),
       open: moment(k.date, "00:00"),
     })),
 

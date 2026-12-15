@@ -11,13 +11,7 @@ import { timed } from "../../app/firebase";
 import { playerName, type Desk } from "../../domain/desk";
 import { calendar } from "../../domain/calendar";
 import { weekDates } from "../../domain/week";
-import {
-  addDays,
-  dayName,
-  minutesOf,
-  moment,
-  timeOf,
-} from "../../domain/format";
+import { dayName } from "../../domain/format";
 import { formatOf } from "../operations/OpsShared";
 import { deadline } from "../matches/matchTime";
 import { useEventTime } from "./tournamentTime";
@@ -41,8 +35,7 @@ export function Entry({
     [slots, setSlots] = useState<number[]>([]),
     [friday, setFriday] = useState(false),
     [preferred, prefer] = useState(""),
-    [release, ask] = useState(false),
-    [cant, askCant] = useState(false);
+    [release, ask] = useState(false);
 
   // Current time, and the deadlines that decide which buttons show.
   const now = useEventTime(d);
@@ -51,19 +44,6 @@ export function Entry({
   const dates = d.monday ? calendar(d.monday, format) : undefined;
   const expired = timed && !d.accepted && !!d.confirmBy && now > d.confirmBy;
   const closed = timed && !!dates && now >= dates.swapDeadline;
-
-  // A player with an upcoming first-round match and no attendance can still say they cannot come.
-  // The answer is due on the day before the match.
-  const mine = d.fixtures.find((m) => m.id === d.seat);
-  const cantMakeIt =
-    !!mine &&
-    mine.slot !== undefined &&
-    !!dates &&
-    ["Confirmation", "Playing"].includes(d.phase) &&
-    mine.status === "Scheduled" &&
-    d.attendance[d.entry ?? ""] === undefined &&
-    (!timed ||
-      now < moment(addDays(dates.slots[mine.slot].date, -1), format.answerBy));
 
   // Stop early if the tournament is cancelled or has ended for this player.
   if (d.phase === "Cancelled")
@@ -204,31 +184,6 @@ export function Entry({
             </>
           )
         )}
-        {cantMakeIt && !offline && (
-          <>
-            {!cant ? (
-              <Button variant="ghost" onClick={() => askCant(true)}>
-                I can’t make it
-              </Button>
-            ) : (
-              <>
-                <p>
-                  Your place will go to a reserve. You cannot undo this
-                  decision.
-                </p>
-                <Button
-                  variant="outline"
-                  onClick={() => send({ kind: "cantMakeIt" })}
-                >
-                  Confirm I can’t make it
-                </Button>
-                <Button variant="ghost" onClick={() => askCant(false)}>
-                  Go back
-                </Button>
-              </>
-            )}
-          </>
-        )}
       </>
     );
 
@@ -337,7 +292,7 @@ export function Entry({
           onCheckedChange={(v) => setFriday(v === true)}
         />
         I can check in on {dayName(format.rounds[1].date)} by{" "}
-        {timeOf(minutesOf(format.rounds[1].start) - 30)}
+        {format.rounds[1].start}
       </Label>
       <Button
         disabled={offline || !friday || !slots.length || !validName}

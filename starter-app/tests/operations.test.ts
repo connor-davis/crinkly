@@ -12,7 +12,7 @@ import { topTen } from "../src/domain/standings";
 import { personalRecords } from "../src/domain/statements";
 import { rebuild } from "../scripts/standings";
 import { action, type Action, prizes } from "../src/domain/desk";
-import { calendar, regulation } from "../src/domain/calendar";
+import { autoSettleGrace, calendar, regulation } from "../src/domain/calendar";
 import { defaultFormat, race } from "../src/domain/format";
 import type { Role } from "../src/app/demo";
 
@@ -201,7 +201,7 @@ function win(s: State) {
   return op(s, { kind: "approve" });
 }
 
-it("limits on-night cash and attendance to the fixture day through the inclusive arrival cutoff", () => {
+it("limits on-night cash and attendance to the fixture day through the staff recording grace", () => {
   const s = start();
   const at = (cmd: Action, time: number) => op(s, cmd, "staff", "staff", time);
   const cash = { kind: "cash", side: "a" } as const;
@@ -218,7 +218,8 @@ it("limits on-night cash and attendance to the fixture day through the inclusive
     expect(() => at(cmd, c.start - 1)).toThrow(/arrival/);
     expect(at(cmd, c.start).pot).toBe(100);
     expect(at(cmd, cutoff).pot).toBe(100);
-    expect(() => at(cmd, cutoff + 1)).toThrow(/arrival/);
+    expect(at(cmd, cutoff + autoSettleGrace).pot).toBe(100);
+    expect(() => at(cmd, cutoff + autoSettleGrace + 1)).toThrow(/arrival/);
   }
   expect(() => at(absent, cutoff)).toThrow(/arrival/);
   expect(at(absent, cutoff + 1).attendance[s.fixtures[0].a]).toBe(false);
@@ -240,7 +241,7 @@ it("checks in a later qualifier with one R100 receipt without changing the match
   const attempt = (s: State, when: number) =>
     op(s, pay, "staff", "staff", when);
   expect(() => attempt(playing, c.start - 1)).toThrow("deadline");
-  expect(() => attempt(playing, at + 1)).toThrow("deadline");
+  expect(() => attempt(playing, at + autoSettleGrace + 1)).toThrow("deadline");
   expect(() =>
     op(playing, { ...pay, present: false }, "staff", "staff", at + 1),
   ).toThrow("present");
@@ -541,7 +542,9 @@ it("applies the single Friday deadline to all quarter-finals and preserves later
     ),
   ).toThrow("Payment already recorded");
   expect(() => record(8, "a", false, cutoff)).toThrow("deadline");
-  expect(() => record(11, "b", true, cutoff + 1)).toThrow("deadline");
+  expect(() => record(11, "b", true, cutoff + autoSettleGrace + 1)).toThrow(
+    "deadline",
+  );
 
   // Records made on time are kept. Late ones are refused.
   s = record(11, "b", true, cutoff);
@@ -1013,7 +1016,7 @@ it("rejects an emergency exchange once the earlier group starts and enforces tim
   s = op(s, { kind: "cash", side: "a" });
   const check = { kind: "check", side: "a", present: true } as const;
   expect(() =>
-    op(s, check, "staff", "staff", c.slots[0].arrival + 1),
+    op(s, check, "staff", "staff", c.slots[0].arrival + autoSettleGrace + 1),
   ).toThrow();
   expect(() =>
     op(s, { ...check, present: false }, "staff", "staff", c.slots[0].arrival),

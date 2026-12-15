@@ -14,7 +14,7 @@ import { areas, type Match } from "../../app/model";
 import { type Role } from "../../app/demo";
 import { type Action, type Desk, clubActions } from "../../domain/desk";
 import { weekDates } from "../../domain/week";
-import { dayName, minutesOf, roundSize, timeOf } from "../../domain/format";
+import { dayName, roundSize } from "../../domain/format";
 import { formatOf } from "../operations/OpsShared";
 import { call } from "../../app/api";
 import { RejectedRequest } from "../../processor/requests";
@@ -23,6 +23,7 @@ import { z } from "zod";
 import { PlayerReceipts } from "./PlayerReceipts";
 import { tools } from "./TournamentSettings";
 import { Member, Removals } from "./MemberRow";
+import { DayCheckCard } from "./DayCheckCard";
 import { Entry } from "./PlayerEntry";
 import { Stage } from "./Stage";
 import { TournamentList } from "./TournamentList";
@@ -255,7 +256,7 @@ export function Tournament({
               : "Choose your qualifier times here once registration opens. " +
                 dayName(format.rounds[1].date) +
                 " check-in is at " +
-                timeOf(minutesOf(format.rounds[1].start) - 30) +
+                format.rounds[1].start +
                 "."}
           </p>
           <Link className="textLink" to="/schedule">
@@ -308,6 +309,13 @@ export function Tournament({
             </div>
           ) : (
             <>
+              {role === "player" && (
+                <DayCheckCard
+                  d={d}
+                  send={send}
+                  disabled={offline || busy || queued}
+                />
+              )}
               <Card className="settingPanel">
                 {path === "/organiser/draw" &&
                 ["Playing", "Reconciliation", "Complete", "Abandoned"].includes(

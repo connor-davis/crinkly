@@ -12,7 +12,6 @@ import {
   layout,
   prizes,
   race,
-  roundSize,
   slots,
   type Format,
 } from "../src/domain/format";
@@ -79,7 +78,7 @@ function arrive(s: State) {
     const name = s.fixtures[s.current][side];
     if (!s.paid.includes(name)) s = op(s, { kind: "cash", side });
     {
-      if (s.current < roundSize(s.format, 0) + roundSize(s.format, 1))
+      if (s.attendance[name] === undefined)
         s = op(s, { kind: "check", side, present: true });
     }
   }
@@ -260,19 +259,25 @@ describe("money", () => {
     );
     expect(() =>
       op(s, { kind: "cantMakeIt" }, player, "player", limit + 1),
-    ).toThrow("passed");
+    ).toThrow("day before");
     const out = op(s, { kind: "cantMakeIt" }, player, "player", limit);
     expect(out.payments![0].state).toBe("Refund requested");
     expect(out.cantMakeIt).toEqual([player]);
-    expect(() => op(out, { kind: "cantMakeIt" }, player, "player")).toThrow();
+    expect(op(out, { kind: "cantMakeIt" }, player, "player").answers).toEqual(
+      out.answers,
+    );
   });
 
-  it("hands the place to the next reserve before the draw locks", () => {
+  it("keeps the answer editable until the day-before deadline", () => {
     let s = run(sized(16), 17);
     s = op(s, { kind: "prepay", seat: 0, reference: "ADV-001" });
     const out = op(s, { kind: "cantMakeIt" }, s.seats[0], "player");
-    expect(out.confirmed).toBe(s.confirmed - 1);
-    expect(out.declines).toContain(s.seats[0]);
+    expect(out.confirmed).toBe(s.confirmed);
+    expect(
+      out.answers?.[
+        calendar(monday, out.format).slots[out.fixtures[0].slot!].date
+      ]?.[s.seats[0]],
+    ).toBe("no");
     expect(out.payments![0].state).toBe("Refund requested");
   });
 

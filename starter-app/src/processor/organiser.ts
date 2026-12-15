@@ -52,6 +52,7 @@ import { erasedFingerprint, erasureBlock } from "../domain/erasure";
 import { runErasure } from "./erasure";
 import { rebuild, topTen } from "../domain/standings";
 import { firstMatch, operationsView } from "../domain/operations";
+import { watchDeadlines } from "./deadlines";
 import { roundSize, slots } from "../domain/format";
 import {
   prepareWarnings,
@@ -287,11 +288,25 @@ export function supervise(
     () => {},
   );
 
+  // Only a standalone processor schedules automatic match-night decisions.
+  const stopDeadlines =
+    typeof processor !== "string" && !accelerated
+      ? watchDeadlines(db, processor.worker, (err) => {
+          if (stopped || paused) return;
+          paused = true;
+          onError(
+            "The deadline worker stopped. Check the audit before reconnecting. " +
+              (err instanceof Error ? err.message : ""),
+          );
+        })
+      : () => {};
+
   // Returned to the caller. Calling it stops the queue and the listeners.
   return () => {
     stopped = true;
     stop();
     watchRemoval();
+    stopDeadlines();
   };
 }
 
@@ -414,7 +429,8 @@ export async function processRequest(
   const operator = worker ? processor.worker : processor;
 
   // A worker may act only when it is allowed, and never on its own request.
-  requireState(!worker || ((!accelerated || ownerTrial) && uid !== operator));
+  requireState(!worker || !accelerated || ownerTrial);
+  const system = worker && uid === operator;
 
   // The documents this function reads and writes. The record of the last operation is shared by the club.
   const ref = doc(db, "requests/" + uid);
@@ -488,7 +504,13 @@ export async function processRequest(
       );
 
       // Check the role and the request owner again. Access may have changed since submission.
-      const role = z.enum(roles).parse(grant.get("role"));
+      const role = system
+        ? "organiser"
+        : z.enum(roles).parse(grant.get("role"));
+      requireState(
+        !system || ["dayCheck", "autoSettle"].includes(cmd.action.kind),
+        "Only deadline jobs may act as the processor.",
+      );
       requireState(
         request.get("uid") === uid && request.get("role") === role,
         "Access changed. Review the latest tournament.",
@@ -547,6 +569,7 @@ export async function processRequest(
         sameWeek &&
           (clubWide ||
             before.revision === cmd.revision ||
+            system ||
             (role === "player" &&
               ((
                 [
@@ -555,6 +578,9 @@ export async function processRequest(
                   "respond",
                   "settlementChoice",
                   "cantMakeIt",
+                  "attend",
+                  "standby",
+                  "skipStandby",
                 ] as string[]
               ).includes(a.kind) ||
                 (a.kind === "swap" &&
@@ -780,6 +806,7 @@ export async function processRequest(
         archives,
         at,
         others,
+        system,
       );
 
       // Club-wide actions that change no tournament, such as a role change or a warning correction.
@@ -888,7 +915,7 @@ export async function processRequest(
           description: line,
           reason: "reason" in a ? (a.reason ?? "") : "",
           role,
-          actor: grant.get("email"),
+          actor: system ? operator : grant.get("email"),
           revision,
           at: serverTimestamp(),
         });
@@ -1054,6 +1081,12 @@ export async function processRequest(
         approveRefund: "Refund approved",
         declineRefund: "Refund declined, fee kept by the bar",
         cantMakeIt: "Player cannot make it",
+        attend: "Player will be there",
+        standby: "Reserve can stand by",
+        skipStandby: "Reserve cannot stand by",
+        reserveHere: "Reserve checked in",
+        dayCheck: "Day-before places checked",
+        autoSettle: "Arrival cutoff checked",
         incident: "Incident reported",
         resolve: "Incident reviewed",
         rebuild: "Ratings verified",
@@ -1239,7 +1272,7 @@ export async function processRequest(
         description: after.activity![0],
         reason: "reason" in a ? (a.reason ?? "") : "",
         role,
-        actor: grant.get("email"),
+        actor: system ? operator : grant.get("email"),
         revision: after.revision,
         at: serverTimestamp(),
       });
@@ -1257,6 +1290,13 @@ export async function processRequest(
         operator,
         at: serverTimestamp(),
         submitted: request.get("at"),
+        ...(after.callups &&
+        after.callups.length > (before.callups?.length ?? 0)
+          ? { callups: after.callups.slice(before.callups?.length ?? 0) }
+          : {}),
+        ...(after.freed && after.freed.length > (before.freed?.length ?? 0)
+          ? { freed: after.freed.slice(before.freed?.length ?? 0) }
+          : {}),
         ...(warnings.keys.length ? { warnings: warnings.keys } : {}),
         ...(ratingHash ? { ratingHash } : {}),
         ...(statements.length
@@ -1448,6 +1488,17 @@ export async function checkPublication(
     await verifyWarnings(tx, db, saved);
     if (!tid || !current) return;
     verify(current);
+    // A place change in the receipt must still exist in the private tournament history.
+    for (const field of ["callups", "freed"] as const) {
+      const rows = saved.get(field) ?? [];
+      requireState(
+        Array.isArray(rows) &&
+          rows.every((row: unknown) =>
+            current[field]?.some((entry) => equal(entry, row)),
+          ),
+        "The place changes do not match the operation receipt.",
+      );
+    }
 
     // A finished tournament must also be archived, with the same content.
     if (finished(current.phase) && current.revision === revision) {

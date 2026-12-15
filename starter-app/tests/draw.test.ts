@@ -42,9 +42,9 @@ describe("calendar", () => {
         Date.parse("2027-02-" + time + ":00+02:00"),
       );
 
-    // The roll call before the first Friday match is at 17:00.
+    // The roll call before the first Friday match is at its 17:30 start.
     expect(c.knockouts[0].arrival).toBe(
-      Date.parse("2027-02-12T17:00:00+02:00"),
+      Date.parse("2027-02-12T17:30:00+02:00"),
     );
 
     // Just outside a window is refused. The start and end times are accepted.

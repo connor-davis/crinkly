@@ -1,0 +1,180 @@
+// Watches live tournaments and schedules processor requests at their next deadline, without polling.
+import {
+  collection,
+  doc,
+  onSnapshot,
+  query,
+  runTransaction,
+  serverTimestamp,
+  where,
+  type Firestore,
+} from "../app/data";
+import type { State } from "../domain/competition";
+import type { Action } from "../domain/desk";
+import { answerWindow, playDates } from "../domain/dayCheck";
+import { arrivalWindow, autoSettleGrace, calendar } from "../domain/calendar";
+
+// A stable key does not depend on Firestore's ordering of map fields.
+const jobKey = (tid: string, revision: number, action: Action) =>
+  JSON.stringify([
+    tid,
+    revision,
+    action.kind,
+    "date" in action ? action.date : "fixture" in action ? action.fixture : "",
+  ]);
+
+// The local clock only wakes the worker. The request's server timestamp decides every action.
+export function deadlineWork(s: State): { at: number; action: Action }[] {
+  const work: { at: number; action: Action }[] = [];
+  if (!["Confirmation", "Playing"].includes(s.phase)) return work;
+  for (const date of playDates(s))
+    if (!s.completedChecks?.includes(date))
+      work.push({
+        at: answerWindow(s, date).deadline + 1,
+        action: { kind: "dayCheck", date },
+      });
+  const m = s.fixtures[s.current];
+  if (
+    s.phase === "Playing" &&
+    m &&
+    !s.cutoffs?.includes(m.id) &&
+    !s.clock &&
+    !m.x &&
+    !m.y &&
+    (!m.hold ||
+      ["Vacant", "Bye review", "Decision required"].includes(m.hold)) &&
+    !s.incidents?.some((i) => !i.decision)
+  )
+    if (
+      !(["a", "b"] as const).some(
+        (side) =>
+          !m.empty?.includes(side) &&
+          s.attendance[m[side]] === true &&
+          s.format.fee > 0 &&
+          !s.paid.includes(m[side]),
+      )
+    )
+      work.push({
+        at:
+          arrivalWindow(calendar(s.monday, s.format), s.current, m).cutoff +
+          autoSettleGrace +
+          1,
+        action: { kind: "autoSettle", fixture: m.id },
+      });
+  return work.sort((a, b) => a.at - b.at);
+}
+
+// Only the assigned processor may create these requests. One queue slot serializes every deadline.
+export async function enqueueDeadline(
+  db: Firestore,
+  uid: string,
+  s: State,
+  action: Action,
+) {
+  const ref = doc(db, "requests/" + uid);
+  return runTransaction(db, async (tx) => {
+    const existing = await tx.get(ref);
+    if (existing.get("pendingAt")) return;
+    const current = await tx.get(doc(db, "tournaments/" + s.id));
+    if (current.get("revision") !== s.revision) return;
+    const id = crypto.randomUUID();
+    tx.set(ref, {
+      uid,
+      role: "organiser",
+      id,
+      tournament: s.id,
+      week: s.monday,
+      revision: s.revision,
+      action,
+      at: serverTimestamp(),
+      pendingAt: serverTimestamp(),
+    });
+    return id;
+  });
+}
+
+// Snapshots reschedule the one next deadline. Timers never reread a tournament on an interval.
+export function watchDeadlines(
+  db: Firestore,
+  uid: string,
+  failed: (error: unknown) => void,
+) {
+  let timer: ReturnType<typeof setTimeout>;
+  let stopped = false;
+  let events: State[] = [];
+  let clockOffset = 0;
+  const attempted = new Set<string>();
+  const schedule = () => {
+    clearTimeout(timer);
+    const next = events
+      .flatMap((s) =>
+        deadlineWork(s).map((job) => ({
+          ...job,
+          s,
+          key: jobKey(s.id, s.revision, job.action),
+        })),
+      )
+      .filter((job) => !attempted.has(job.key))
+      .sort((a, b) => a.at - b.at)[0];
+    if (!next || stopped) return;
+    timer = setTimeout(
+      () => {
+        if (stopped) return;
+        void enqueueDeadline(db, uid, next.s, next.action)
+          .then((id) => {
+            if (id) attempted.add(next.key);
+            // The queue snapshot schedules again after this slot has settled.
+            if (id) schedule();
+          })
+          .catch(failed);
+      },
+      Math.min(2_000_000_000, Math.max(0, next.at - Date.now() - clockOffset)),
+    );
+  };
+  const stop = onSnapshot(
+    query(
+      collection(db, "tournaments"),
+      where("phase", "in", ["Confirmation", "Playing"]),
+    ),
+    { includeMetadataChanges: true },
+    (snap) => {
+      if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+      events = snap.docs.map((d) => d.data() as State);
+      schedule();
+    },
+    failed,
+  );
+  const queue = onSnapshot(
+    doc(db, "requests/" + uid),
+    { includeMetadataChanges: true },
+    (snap) => {
+      if (
+        !snap.metadata.fromCache &&
+        !snap.metadata.hasPendingWrites &&
+        !snap.get("pendingAt")
+      ) {
+        // A fast device clock may wake before the server deadline. Calibrate from
+        // the refusal's server time and try once more at the actual boundary.
+        const handled = snap.get("handledAt");
+        if (snap.get("error") && handled?.toMillis) {
+          clockOffset = handled.toMillis() - Date.now();
+          attempted.delete(
+            jobKey(
+              snap.get("tournament"),
+              snap.get("revision"),
+              snap.get("action"),
+            ),
+          );
+        }
+        schedule();
+      }
+    },
+    failed,
+  );
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    stop();
+    queue();
+  };
+}

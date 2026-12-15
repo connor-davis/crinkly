@@ -34,6 +34,14 @@ export function Stage({
   const now = useEventTime(d);
   const format = formatOf(d);
   const places = format.places;
+  const filledPlaces =
+    places -
+    d.fixtures
+      .slice(0, roundSize(format, 0))
+      .reduce(
+        (n, m) => n + (m.slot === undefined ? 0 : (m.empty?.length ?? 0)),
+        0,
+      );
   const dates = d.monday ? calendar(d.monday, format) : undefined;
   const missedRelease = timed && !!dates && now >= dates.swapDeadline;
   const entriesOpen = timed && !!dates && now <= dates.close;
@@ -201,9 +209,15 @@ export function Stage({
       return (
         <>
           <h2>
-            {d.confirmed} of {places} confirmed
+            {d.confirmed} of {filledPlaces} confirmed
           </h2>
           <p>Each player confirms their own place in My entry.</p>
+          {filledPlaces < places && (
+            <p>
+              {places - filledPlaces} empty places will be checked for reserves
+              at the arrival cutoff.
+            </p>
+          )}
           {d.offers?.some((o) => o.declined) && (
             <p role="alert">
               An offer was declined and no compatible reserve remains. Keep the
@@ -213,7 +227,7 @@ export function Stage({
           {timed &&
             dates &&
             now > dates.swapDeadline &&
-            d.confirmed < places && (
+            d.confirmed < filledPlaces && (
               <p role="status">
                 The offer window has closed. Review the unfilled places before
                 proceeding.
@@ -252,15 +266,20 @@ export function Stage({
               </Button>
             )}
           <ReviewHolds d={d} />
-          {timed && dates && d.confirmed === places && !openIncidents(d) && (
-            <p role="status">
-              {beforeLock
-                ? "Final lock opens " + deadline(dates.lock) + " SAST."
-                : "All places confirmed. Review the draw before locking it."}
-            </p>
-          )}
+          {timed &&
+            dates &&
+            d.confirmed === filledPlaces &&
+            !openIncidents(d) && (
+              <p role="status">
+                {beforeLock
+                  ? "Final lock opens " + deadline(dates.lock) + " SAST."
+                  : "All places confirmed. Review the draw before locking it."}
+              </p>
+            )}
           <Button
-            disabled={d.confirmed !== places || beforeLock || openIncidents(d)}
+            disabled={
+              d.confirmed !== filledPlaces || beforeLock || openIncidents(d)
+            }
             onClick={() => send({ kind: "lock" })}
           >
             Lock draw and begin play

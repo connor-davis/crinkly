@@ -4,14 +4,7 @@ import { useContext } from "react";
 import { Clock3 } from "lucide-react";
 import type { Match } from "../../app/model";
 import { publicBoard } from "../../app/sessionContext";
-import {
-  dayName,
-  ids,
-  minutesOf,
-  roundSize,
-  roundStart,
-  timeOf,
-} from "../../domain/format";
+import { dayName, ids, roundSize, roundStart } from "../../domain/format";
 import { Facts, MatchTool, Note, OptionField, Panel } from "./WorkspaceParts";
 import { arrival, isQualifier } from "./workspaceHelpers";
 
@@ -93,7 +86,7 @@ export function Attendance({ matches }: { matches: Match[] }) {
         />
         <Note icon={Clock3}>
           Check in all {roundSize(format, 1) * 2} {days} players by{" "}
-          {timeOf(minutesOf(format.rounds[1].start) - 30)}. Use the{" "}
+          {format.rounds[1].start}. Use the{" "}
           {format.rounds[1].name.toLowerCase().replace(/s$/, "")} fixtures to
           find their scheduled pairings.
         </Note>

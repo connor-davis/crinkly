@@ -27,7 +27,7 @@ import {
 } from "firebase/firestore";
 import { expect, it } from "vitest";
 import { type Action, clubActions } from "../src/domain/desk";
-import { calendar } from "../src/domain/calendar";
+import { autoSettleGrace, calendar } from "../src/domain/calendar";
 import { workerRules, productionProcessorRules } from "../scripts/worker-rules";
 import { submit } from "../src/processor/requests";
 
@@ -464,7 +464,12 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
       present: false,
     } as const;
     await send(owner, absent, second, /arrival deadline/);
-    await send(owner, { ...q2, side: "b" }, second + 1, /arrival deadline/);
+    await send(
+      owner,
+      { ...q2, side: "b" },
+      second + autoSettleGrace + 1,
+      /arrival deadline/,
+    );
     await send(owner, absent, second + 2);
 
     // Check the night's money and fixture results.

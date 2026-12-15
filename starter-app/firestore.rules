@@ -178,14 +178,15 @@ service cloud.firestore {
         a.entries.size() == b.entries.size() && a.fixtures.size() == b.fixtures.size();
     }
     function publishing() {
-      return canProcess() && operation().operator == request.auth.uid && operation().at == request.time &&
-        (ownsTournament()
-          ? operation().revision == tournament().revision && tournament().lastOperation == control().lastOperation
-          : operation().revision == control().revision);
+      let op = operation();
+      let tid = op.get('tournament', '');
+      let target = tid == '' ? control() : getAfter(/databases/$(database)/documents/tournaments/$(tid)).data;
+      return canProcess() && op.operator == request.auth.uid && op.at == request.time &&
+        op.revision == target.revision && (tid == '' || target.lastOperation == control().lastOperation);
     }
     // The operation in progress may write the records of this one tournament, and no other.
     function publishingFor(tid) {
-      return publishing() && ownsTournament() && operation().tournament == tid;
+      return publishing() && operation().get('tournament', '') == tid && tid != '';
     }
     match /members/{uid} {
       allow get: if signedIn() && request.auth.uid == uid;
@@ -258,16 +259,23 @@ service cloud.firestore {
         d.id is string && d.id.matches('[a-f0-9-]{36}') && d.week is string && d.week.size() <= 10 &&
         d.revision is int && d.revision >= 0 && d.at == request.time && d.pendingAt == request.time &&
         d.action is map && d.action.size() <= 6 &&
+        (!(d.action.kind in ['attend','cantMakeIt','standby','skipStandby']) ||
+          (d.role == 'player' && d.action.keys().hasOnly(['kind','date']) &&
+            (d.action.kind == 'cantMakeIt' || d.action.date is string))) &&
+        (d.action.kind != 'reserveHere' || (d.role in ['staff','organiser'] &&
+          d.action.keys().hasOnly(['kind','uid','date']) && d.action.uid is string && d.action.date is string)) &&
         (d.action.kind in ['role','correctWarning','create','forgetRequest','forgetCancel','forget']
           ? !('tournament' in d)
           : (d.tournament is string && validTid(d.tournament) &&
              exists(/databases/$(database)/documents/tournaments/$(d.tournament)))) &&
-        (d.role == 'organiser' ||
-        (d.role == 'player' && (d.action.kind in ['join','confirm','decline','withdraw','swap','respond','cantMakeIt','forgetRequest','forgetCancel'] ||
+        (!(d.action.kind in ['dayCheck','autoSettle']) && (d.role == 'organiser' ||
+        (d.role == 'player' && (d.action.kind in ['join','confirm','decline','withdraw','swap','respond','cantMakeIt','attend','standby','skipStandby','forgetRequest','forgetCancel'] ||
          validPlayerSettlement(d.tournament,d.action,d.week))) ||
-        (d.role == 'staff' && staffAction(d.tournament,d.action) && d.action.kind in ['attendance','check','cash','prepay','incident','frame','break','timeout','lag','approve']));
+        (d.role == 'staff' && staffAction(d.tournament,d.action) && d.action.kind in ['attendance','check','cash','prepay','incident','frame','break','timeout','lag','approve','reserveHere'])));
     }
     match /requests/{uid} {
+      allow create, update: if processorDeadline() && uid == request.auth.uid && validDeadlineRequest(request.resource.data) &&
+        (resource == null || !('pendingAt' in resource.data));
       allow delete: if erasing(uid) && !('pendingAt' in resource.data);
       allow get: if signedIn() && request.auth.uid == uid || organiser();
       allow list: if canProcess() && request.query.limit <= 10;
@@ -287,11 +295,11 @@ service cloud.firestore {
         request.resource.data.action.kind == resource.data.action.kind &&
         request.resource.data.action.keys().toSet() == resource.data.action.keys().toSet();
       allow create: if publishing() && id == control().lastOperation &&
-         request.resource.data.keys().hasOnly(['uid','role','week','tournament','ownSeat','fingerprint','revision','action','operator','at','submitted','warnings','statements','ratingHash']) &&
+         request.resource.data.keys().hasOnly(['uid','role','week','tournament','ownSeat','fingerprint','revision','action','operator','at','submitted','warnings','statements','ratingHash','callups','freed']) &&
          (request.resource.data.action.kind in ['role','correctWarning','forgetRequest','forgetCancel','forget']
            ? !('tournament' in request.resource.data)
            : (request.resource.data.tournament is string && validTid(request.resource.data.tournament))) &&
-         matchesRequest(id,request.resource.data) && warningPublication(request.resource.data, id);
+         (request.resource.data.action.kind in ['dayCheck','autoSettle'] ? matchesDeadline(id,request.resource.data) : matchesRequest(id,request.resource.data)) && warningPublication(request.resource.data, id);
     }
     // The tournament id, not just the week, so two tournaments in one week never share a key.
     function warningKey(tid, fixture, side) {
@@ -305,8 +313,9 @@ service cloud.firestore {
         prior.monday == next.monday &&
         prior.fixtures[prior.current].id == next.fixtures[prior.current].id &&
         prior.fixtures[prior.current].status != 'Approved' &&
-        next.fixtures[prior.current].status == 'Approved' &&
-        ((action == 'approve' && next.fixtures[prior.current].get('outcome', '') == 'Walkover') ||
+        (next.fixtures[prior.current].status == 'Approved' || action == 'autoSettle') &&
+        ((action == 'autoSettle' && (prior.fixtures[prior.current] != next.fixtures[prior.current] || prior.get('cutoffs',[]) != next.get('cutoffs',[]))) ||
+        (action == 'approve' && next.fixtures[prior.current].get('outcome', '') == 'Walkover') ||
           (action == 'vacancy' && next.fixtures[prior.current].get('outcome', '') == 'Vacancy') ||
           (action == 'finalReview' && prior.current == prior.format.bracket - 2 &&
             next.fixtures[prior.current].get('outcome', '') in ['Vacancy','Walkover']));
@@ -320,12 +329,12 @@ service cloud.firestore {
       let result = next.fixtures[prior.current];
       let empty = fixture.get('empty', []);
       return !(side in empty) &&
-        (action.kind == 'finalReview'
+        (action.kind == 'autoSettle' ? prior.attendance.get(fixture[side], false) != true : action.kind == 'finalReview'
           ? side in action.get('absent', [])
           : (prior.attendance.get(fixture[side], true) == false ||
               (action.kind == 'vacancy' && action.get('absent', false) == true &&
                 prior.current >= prior.format.bracket / 2 && empty.size() == 1))) &&
-        (result.outcome == 'Vacancy' || result.get('advance', '') != side);
+        (action.kind == 'autoSettle' && result[side] != fixture[side] || result.get('outcome','') == 'Vacancy' || result.get('advance', '') != side);
     }
     function savedWarning(prior, next, action, side, keys, id) {
       let key = warningKey(prior.id, prior.fixtures[prior.current].id, side);
@@ -341,7 +350,7 @@ service cloud.firestore {
         (kind == 'correctWarning'
           ? op.role == 'organiser' && keys == [op.action.warning] &&
             warningAfter(op.action.warning).correctedBy == id
-          : (kind in ['approve','vacancy','finalReview']
+          : (kind in ['approve','vacancy','finalReview','autoSettle']
               ? confirmedWarningPublication(op, id, keys)
               : keys.size() == 0));
     }
@@ -401,6 +410,24 @@ service cloud.firestore {
         (hasRole('player') && resource.data.player == request.auth.uid);
       allow create: if publishing() && validNewWarning(key, request.resource.data);
       allow update: if publishing() && validWarningCorrection(key);
+    }
+    // A deadline request has no member grant. Only the assigned custom-token processor may submit it.
+    function processorDeadline() {
+      return canProcess() && request.auth.token.firebase.sign_in_provider == 'custom' && request.auth.token.get('crinklyProcessor',false) == true;
+    }
+    function validDeadlineRequest(d) {
+      return d.keys().hasOnly(['uid','role','id','week','tournament','revision','action','at','pendingAt']) &&
+        d.uid == request.auth.uid && d.role == 'organiser' && d.id.matches('[a-f0-9-]{36}') &&
+        validTid(d.tournament) && d.revision is int && d.at == request.time && d.pendingAt == request.time &&
+        (d.action.kind == 'dayCheck' ? d.action.keys().hasOnly(['kind','date']) && d.action.date is string :
+          d.action.kind == 'autoSettle' && d.action.keys().hasOnly(['kind','fixture']) && d.action.fixture is string);
+    }
+    function matchesDeadline(id,d) {
+      let source = get(/databases/$(database)/documents/requests/$(d.uid)).data;
+      return processorDeadline() && d.uid == request.auth.uid && d.operator == request.auth.uid &&
+        d.role == 'organiser' && d.action.kind in ['dayCheck','autoSettle'] && source.id == id &&
+        source.action == d.action && source.role == d.role && source.tournament == d.tournament &&
+        source.pendingAt == d.submitted;
     }
     function matchesRequest(id,d) {
       let source=get(/databases/$(database)/documents/requests/$(d.uid)).data;

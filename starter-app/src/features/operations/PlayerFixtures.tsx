@@ -3,7 +3,7 @@ import { useContext, useState } from "react";
 import type { Match } from "../../app/model";
 import { publicBoard } from "../../app/sessionContext";
 import { Week } from "../../domain/week";
-import { dayName, minutesOf, roundSize, timeOf } from "../../domain/format";
+import { dayName, roundSize } from "../../domain/format";
 import { Button } from "../../components/ui/button";
 import {
   Accordion,
@@ -109,7 +109,7 @@ export function PlayerFixtures({ matches }: { matches: Match[] }) {
               "All " +
                 roundSize(format, 1) * 2 +
                 " winners check in at " +
-                timeOf(minutesOf(format.rounds[1].start) - 30) +
+                format.rounds[1].start +
                 ". No grace period.",
             ],
             ["Single absence", "The present opponent advances 0–0."],

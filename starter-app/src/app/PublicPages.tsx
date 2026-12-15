@@ -8,13 +8,7 @@ import { Bracket } from "../features/bracket/Bracket";
 import { TournamentPicker } from "../features/tournament/TournamentPicker";
 import { PublicView } from "../domain/week";
 import { Week } from "../domain/week";
-import {
-  dayName,
-  knockoutTimes,
-  minutesOf,
-  slots,
-  timeOf,
-} from "../domain/format";
+import { dayName, knockoutTimes, slots } from "../domain/format";
 import { live } from "./firebase";
 import { session, publicBoard } from "./sessionContext";
 import { Live, WithMatches } from "./MatchWidgets";
@@ -153,10 +147,7 @@ export function SchedulePage() {
                       : "Knockout rounds"}
                   </h2>
                   {[
-                    [
-                      "Check-in",
-                      timeOf(minutesOf(format.rounds[1].start) - 30),
-                    ],
+                    ["Check-in", format.rounds[1].start],
                     ...format.rounds.slice(1).map((r, i) => [
                       r.name,
                       times

@@ -1,12 +1,5 @@
 // Match schedule, match detail and playing rules pages, with their filters and status badges.
-import {
-  bestOf,
-  ids,
-  minutesOf,
-  roundOf,
-  timeOf,
-  type Format,
-} from "../../domain/format";
+import { bestOf, ids, roundOf, type Format } from "../../domain/format";
 import { publicBoard } from "../../app/sessionContext";
 import { Week, PublicView } from "../../domain/week";
 import { useContext, useId } from "react";
@@ -305,7 +298,7 @@ export function MatchDetail({
   // Later rounds check in half an hour before the round starts.
   const arrival = qualifier
     ? arrivalDeadline(match.time)
-    : timeOf(minutesOf(format.rounds[r].start) - 30);
+    : format.rounds[r].start;
   const scored =
     match.status !== "Scheduled" &&
     match.outcome !== "Vacancy" &&

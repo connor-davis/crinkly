@@ -14,13 +14,7 @@ import {
   ArrivalCorrection,
 } from "../operations/Operations";
 import { abnormalReasons, type Desk } from "../../domain/desk";
-import {
-  race,
-  roundOf,
-  roundSize,
-  minutesOf,
-  timeOf,
-} from "../../domain/format";
+import { race, roundOf, roundSize, timeOf } from "../../domain/format";
 import { formatOf } from "../operations/OpsShared";
 import {
   calendar,
@@ -222,10 +216,7 @@ export function Table({
                 " once per entrant. Check in by 30 minutes after the scheduled start."
               : m.day +
                 " check-in by " +
-                timeOf(
-                  minutesOf(format.rounds[roundOf(format, d.current)].start) -
-                    30,
-                ) +
+                format.rounds[roundOf(format, d.current)].start +
                 ". No grace period or replacements."}
           </p>
           {timed && <p role="status">{arrival.label}</p>}

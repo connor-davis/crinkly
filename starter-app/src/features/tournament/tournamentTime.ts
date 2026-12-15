@@ -15,7 +15,9 @@ export function useEventTime(d: Desk) {
     if (
       !timed ||
       !d.monday ||
-      !["Registration", "Draw review", "Confirmation"].includes(d.phase)
+      !["Registration", "Draw review", "Confirmation", "Playing"].includes(
+        d.phase,
+      )
     )
       return;
 
@@ -32,6 +34,7 @@ export function useEventTime(d: Desk) {
       c.lock,
       ...(d.offers ?? []).map((o) => o.deadline + 1),
       (d.confirmBy ?? 0) + 1,
+      ...(d.dayChecks ?? []).flatMap((c) => [c.open, c.deadline + 1]),
     ];
     // Timer id, so the next refresh can cancel the one before it.
     let next: ReturnType<typeof setTimeout>;
@@ -54,7 +57,7 @@ export function useEventTime(d: Desk) {
       clearTimeout(next);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [d.monday, d.phase, d.offers, d.confirmBy]);
+  }, [d.monday, d.phase, d.offers, d.confirmBy, d.dayChecks]);
 
   return now;
 }

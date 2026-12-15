@@ -4,10 +4,12 @@ import assert from "node:assert/strict";
 import { initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { demoTournament } from "../src/app/demo";
-import { calendar } from "../src/domain/calendar";
+import { autoSettleGrace, calendar } from "../src/domain/calendar";
 import { apply, blank, project } from "../src/domain/competition";
 import { publicBoard } from "../src/processor/organiser";
 import { choose, fits } from "./interactions";
+import { answerWindow } from "../src/domain/dayCheck";
+import { decide, night } from "../tests/helpers/matchNight";
 // Stops unless the test Firestore emulator is running.
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST, "127.0.0.1:18588");
 
@@ -17,11 +19,79 @@ const db = getFirestore(initializeApp({ projectId: "demo-crinkly-test" }));
 // Removes the seeded demo board, so each test's own tournament is the featured one.
 test.beforeEach(async () => {
   await db.doc("publicCompetitions/" + demoTournament).delete();
+  await db.doc("publicCompetitions/2027-02-08-aabbcc").delete();
 });
 
 // Closes the database connection after all the tests finish.
 test.afterAll(async () => {
   await db.terminate();
+});
+
+// Phone projections follow the same answer window as the trusted domain decisions.
+test("players and reserves can see and change their day-before answer on a phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  let s = night();
+  const uid = "demo-player";
+  const date = s.monday;
+  const seated = s.seats[0];
+  const entry = s.entries.find((e) => e.player === seated)!;
+  entry.player = uid;
+  s.seats[0] = uid;
+  s.acknowledgements = s.acknowledgements.map((id) =>
+    id === seated ? uid : id,
+  );
+  const { open, deadline } = answerWindow(s, date);
+  const publish = async () => {
+    const batch = db.batch();
+    batch.set(db.doc("publicCompetitions/" + s.id), publicBoard(s));
+    batch.set(db.doc("events/" + s.id + "/entries/" + uid), {
+      summary: "Day-before check",
+      desk: project(s, "player", uid),
+    });
+    await batch.commit();
+  };
+  await publish();
+  await signIn(page, "player", "Player");
+  await clock(page, open - 1);
+  const yes = page.getByRole("button", { name: "I'll be there", exact: true });
+  await expect(yes).toHaveCount(0);
+  await clock(page, open);
+  await expect(yes).toBeEnabled();
+  await expect(page.getByText("Answer by 20:00 tonight.")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "I can't make it", exact: true }),
+  ).toBeEnabled();
+  await fits(page);
+  s = decide(s, { kind: "attend", date }, open, uid, "player");
+  await publish();
+  await expect(yes).toBeDisabled();
+  await expect(page.getByText(/You said you'll be there/)).toBeVisible();
+  s = decide(s, { kind: "cantMakeIt", date }, open + 1, uid, "player");
+  await publish();
+  await expect(yes).toBeEnabled();
+  await expect(page.getByText(/You said you can't make it/)).toBeVisible();
+  await clock(page, deadline + 1);
+  await expect(yes).toHaveCount(0);
+
+  // Move the same test account to the reserve projection to inspect both standby choices.
+  s = night();
+  const reserve = s.reserves![0];
+  s.entries.find((e) => e.player === reserve)!.player = uid;
+  s.reserves![0] = uid;
+  await publish();
+  await clock(page, open);
+  await expect(
+    page.getByRole("button", { name: "I can stand by", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Not this time", exact: true }),
+  ).toBeEnabled();
+  s = decide(s, { kind: "standby", date }, open, uid, "player");
+  await publish();
+  await expect(page.getByText(/You can stand by/)).toBeVisible();
+  await fits(page);
 });
 
 // Moves the fake clock to a set time, then tells the page to re-check its state.
@@ -320,8 +390,10 @@ test("match desk follows the first break, lag, overnight hold and Friday arrival
   await expect(cash).toBeEnabled();
   await expect(absent).toBeDisabled();
   await clock(page, arrival + 1);
-  await expect(cash).toBeDisabled();
+  await expect(cash).toBeEnabled();
   await expect(absent).toBeEnabled();
+  await clock(page, arrival + autoSettleGrace + 1);
+  await expect(cash).toBeDisabled();
   await fits(page);
 
   // Marks both players present and paid before kickoff.
@@ -425,10 +497,13 @@ test("match desk follows the first break, lag, overnight hold and Friday arrival
   await expect(button("Check in").first()).toBeEnabled();
   await expect(absent).toBeDisabled();
   await clock(page, c.knockouts[0].arrival + 1);
-  await expect(present).toBeDisabled();
+  await expect(present).toBeEnabled();
   await expect(missing).toBeEnabled();
-  await expect(button("Check in").first()).toBeDisabled();
+  await expect(button("Check in").first()).toBeEnabled();
   await expect(absent).toBeEnabled();
+  await clock(page, c.knockouts[0].arrival + autoSettleGrace + 1);
+  await expect(present).toBeDisabled();
+  await expect(button("Check in").first()).toBeDisabled();
   await fits(page);
 
   // Replay the exceptional branches independently of the previous Friday.

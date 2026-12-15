@@ -78,9 +78,9 @@ describe("the default format", () => {
     ]);
     expect(clock(c.playEnd)).toBe("22:40");
     expect(clock(c.venueClose)).toBe("23:00");
-    // The roll call before the first knockout is at 17:00.
+    // The roll call before the first knockout is at its 17:30 start.
     expect(c.knockouts[0].arrival).toBe(
-      Date.parse("2027-02-12T17:00:00+02:00"),
+      Date.parse("2027-02-12T17:30:00+02:00"),
     );
     // The registration windows are relative to the Monday and do not change.
     expect(c.priorityOpen).toBe(Date.parse("2027-02-01T12:00:00+02:00"));

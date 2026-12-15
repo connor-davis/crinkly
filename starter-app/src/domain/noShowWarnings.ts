@@ -67,7 +67,8 @@ export function confirmedNoShows(
   if (
     action.kind !== "approve" &&
     action.kind !== "vacancy" &&
-    action.kind !== "finalReview"
+    action.kind !== "finalReview" &&
+    action.kind !== "autoSettle"
   )
     return [];
 
@@ -83,8 +84,12 @@ export function confirmedNoShows(
     !match ||
     match.status === "Approved" ||
     result?.id !== match.id ||
-    result.status !== "Approved" ||
-    (result.outcome !== "Walkover" && result.outcome !== "Vacancy")
+    (action.kind !== "autoSettle" &&
+      (result.status !== "Approved" ||
+        (result.outcome !== "Walkover" && result.outcome !== "Vacancy"))) ||
+    (action.kind === "autoSettle" &&
+      !after.cutoffs?.includes(match.id) &&
+      !after.callups?.slice(before.callups?.length ?? 0).some((c) => c.venue))
   )
     return [];
 
@@ -94,18 +99,22 @@ export function confirmedNoShows(
 
     // A side is absent when marked on the final review, or when attendance says so.
     const absent =
-      action.kind === "finalReview"
-        ? action.absent?.includes(side)
-        : before.attendance[name] === false ||
-          (action.kind === "vacancy" &&
-            action.absent &&
-            match.empty?.length === 1);
+      action.kind === "autoSettle"
+        ? before.attendance[name] !== true
+        : action.kind === "finalReview"
+          ? action.absent?.includes(side)
+          : before.attendance[name] === false ||
+            (action.kind === "vacancy" &&
+              action.absent &&
+              match.empty?.length === 1);
 
     // Skip empty seats, present players, and the side that advanced in a walkover.
     if (
       match.empty?.includes(side) ||
       !absent ||
-      (result.outcome === "Walkover" && result.advance === side)
+      (result.outcome === "Walkover" &&
+        result.advance === side &&
+        result[side] === name)
     )
       return [];
 

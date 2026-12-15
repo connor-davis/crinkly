@@ -175,7 +175,19 @@ export const action = z.discriminatedUnion("kind", [
     kind: z.literal("declineRefund"),
     reference: receiptReference,
   }),
-  z.strictObject({ kind: z.literal("cantMakeIt") }),
+  z.strictObject({
+    kind: z.literal("cantMakeIt"),
+    date: z.iso.date().optional(),
+  }),
+  ...(["attend", "standby", "skipStandby", "dayCheck"] as const).map((kind) =>
+    z.strictObject({ kind: z.literal(kind), date: z.iso.date() }),
+  ),
+  z.strictObject({ kind: z.literal("autoSettle"), fixture: z.string() }),
+  z.strictObject({
+    kind: z.literal("reserveHere"),
+    uid: z.string().min(1).max(128),
+    date: z.iso.date(),
+  }),
   z.strictObject({ kind: z.literal("cancel"), reason: explanation }),
 
   // Creating a tournament, and a player joining it with their name and preferred slots.
@@ -291,6 +303,27 @@ export const deskView = z.object({
   expired: z.boolean().optional(),
   declined: z.boolean().optional(),
   reservePosition: z.int().positive().optional(),
+  dayChecks: z
+    .array(
+      z.object({
+        date: z.iso.date(),
+        open: z.number(),
+        deadline: z.number(),
+        reserve: z.boolean(),
+        answer: z.enum(["yes", "no", "standby", "skip"]).optional(),
+      }),
+    )
+    .optional(),
+  venueReserves: z
+    .array(
+      z.object({
+        uid: z.string(),
+        name: z.string(),
+        date: z.iso.date(),
+        here: z.boolean(),
+      }),
+    )
+    .optional(),
   drawChecks: z
     .object({
       seats: z.int(),
@@ -399,9 +432,10 @@ export function canRecordAdvance(d: Desk, seat: number) {
   return (
     (d.phase === "Confirmation" || d.phase === "Playing") &&
     m?.status === "Scheduled" &&
-    !m.hold &&
+    (!m.hold || (m.hold === "Bye review" && !m.empty?.includes(side))) &&
     !d.creditArrivals?.includes(m[side]) &&
-    d.attendance[m[side]] === undefined
+    (d.attendance[m[side]] === undefined ||
+      (d.attendance[m[side]] === true && !d.paid.includes(m[side])))
   );
 }
 

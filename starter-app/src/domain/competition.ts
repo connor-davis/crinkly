@@ -18,6 +18,7 @@ import {
   regulation,
   eligibility,
   confirmationDeadline,
+  autoSettleGrace,
 } from "./calendar";
 import {
   checkFormat,
@@ -28,7 +29,6 @@ import {
   nextOf,
   race,
   roundSize,
-  roundStart,
   knockoutTimes,
   type Format,
 } from "./format";
@@ -56,6 +56,18 @@ import {
   whenOf,
 } from "./operations";
 import { rebuild, results } from "./standings";
+import {
+  answerDay,
+  answerWindow,
+  arrivalReserves,
+  askedPlayers,
+  askedReserves,
+  fixtureDate,
+  checkDay,
+  checkReserve,
+  playDates,
+  type DayRecords,
+} from "./dayCheck";
 
 // Which side of a match: 'a' is the first player, 'b' is the second.
 type Side = "a" | "b";
@@ -88,7 +100,7 @@ export type State = Desk &
       reason: string | null;
     }[];
     rulingAbsences?: { match: string; side: Side }[];
-  };
+  } & DayRecords;
 
 // An empty competition state. It is used when a new week starts.
 export function blank(): State {
@@ -180,8 +192,12 @@ function advance(s: State, m: Match) {
   s.current++;
   if (index < first) closeChangedExchanges(s);
 
-  // The qualifiers are over, so the attendance list starts again for the later matches.
-  if (s.current === first) s.attendance = {};
+  // Each new play date needs a fresh roll call, including the first knockout date.
+  if (
+    s.current === first ||
+    fixtureDate(s, index) !== fixtureDate(s, s.current)
+  )
+    s.attendance = {};
 }
 
 // True when two stored matches hold the same values. Key order does not matter, because the database may reorder keys.
@@ -201,6 +217,7 @@ export function apply(
   archives: State[] = [],
   submittedAt = at,
   others: State[] = [],
+  trusted = false,
 ) {
   // Work on a copy, so a refused action leaves the original untouched.
   let s = structuredClone(state);
@@ -329,6 +346,83 @@ export function apply(
 
   // Only loopback rehearsals omit the server transaction time.
   const prior = new Set(s.prior ?? []);
+
+  // Automated operations are reserved for the assigned processor, using its server receipt time.
+  if (a.kind === "dayCheck" || a.kind === "autoSettle") {
+    requireState(
+      trusted && at !== undefined,
+      "Only the trusted processor runs deadlines.",
+    );
+    if (a.kind === "dayCheck") checkDay(s, a.date, at);
+    else if (a.kind === "autoSettle") {
+      if (
+        s.cutoffs?.includes(a.fixture) ||
+        s.fixtures.find((m) => m.id === a.fixture)?.status === "Approved"
+      )
+        return s;
+      const pos = s.current;
+      const m = s.fixtures[pos];
+      requireState(
+        s.phase === "Playing" &&
+          m?.id === a.fixture &&
+          at > arrivalWindow(c, pos, m).cutoff + autoSettleGrace,
+        "Wait for this match's arrival cutoff.",
+      );
+      requireState(
+        !s.clock &&
+          !m.x &&
+          !m.y &&
+          (!m.hold ||
+            ["Vacant", "Bye review", "Decision required"].includes(m.hold)) &&
+          !s.incidents?.some((i) => !i.decision),
+        "Resolve the match in progress before settling absences.",
+      );
+      // An earlier absence mark may already have made a provisional walkover.
+      // A venue reserve makes that match playable again before any approval.
+      if (m.outcome === "Walkover" && m.status === "Provisional") {
+        m.status = "Scheduled";
+        delete m.outcome;
+        delete m.advance;
+      }
+      arrivalReserves(s, pos);
+      const present = (["a", "b"] as const).filter(
+        (side) => !m.empty?.includes(side) && s.attendance[m[side]] === true,
+      );
+      if (present.length < 2) {
+        const side = present[0];
+        // Presence alone never records money. Staff can take the reserve's fee after seating.
+        if (side && s.format.fee > 0 && !s.paid.includes(m[side])) return s;
+        for (const absent of ["a", "b"] as const)
+          if (!m.empty?.includes(absent) && !present.includes(absent)) {
+            s.attendance[m[absent]] = false;
+            if (m.id === "Final")
+              (s.rulingAbsences ??= []).push({ match: m.id, side: absent });
+          }
+        if (side) {
+          m.advance = side;
+          m.outcome =
+            m.empty?.length && pos >= roundSize(s.format, 0) && m.id !== "Final"
+              ? "Bye"
+              : "Walkover";
+        } else {
+          delete m.advance;
+          m.outcome = "Vacancy";
+          if (m.id === "Final") openAbandonmentSettlement(s);
+        }
+        delete m.hold;
+        advance(s, m);
+      }
+      (s.cutoffs ??= []).push(a.fixture);
+    }
+    return s;
+  }
+
+  // Day-before answers are always for the acting player; reserve arrivals belong to the desk.
+  if (answerDay(s, uid, role, a, at)) return s;
+  if (a.kind === "reserveHere") {
+    checkReserve(s, a.uid, a.date, role, at);
+    return s;
+  }
 
   // With a real server time, check the registration and publishing windows.
   if (at !== undefined) {
@@ -697,7 +791,17 @@ export function apply(
     // Lock: all sixteen players must be confirmed. Open swap offers expire and play begins.
   } else if (a.kind === "lock") {
     requireState(
-      admin && s.phase === "Confirmation" && s.confirmed === s.format.places,
+      admin &&
+        s.phase === "Confirmation" &&
+        s.confirmed ===
+          s.format.places -
+            s.fixtures
+              .slice(0, roundSize(s.format, 0))
+              .reduce(
+                (n, m) =>
+                  n + (m.slot === undefined ? 0 : (m.empty?.length ?? 0)),
+                0,
+              ),
     );
 
     // No incident may still be open at lock time.
@@ -730,10 +834,10 @@ export function apply(
     const pos = a.kind === "attendance" ? a.fixture : s.current;
     const m = s.fixtures[pos];
 
-    // The first round is the qualifiers. Only they and the round after them have a roll call.
+    // Every round can have a roll call, including a later date or the final.
     const first = roundSize(s.format, 0);
     const qualifier = pos < first;
-    const rollCall = pos < roundStart(s.format, 2) && m?.id !== "Final";
+    const rollCall = !!m;
 
     // These three actions need a written reason.
     if (a.kind === "finalReview" || a.kind === "vacancy" || a.kind === "bye")
@@ -781,7 +885,7 @@ export function apply(
         requireState(
           !m.empty?.includes(a.winner) &&
             s.attendance[m[a.winner]] === true &&
-            s.paid.includes(m[a.winner]),
+            (s.format.fee === 0 || s.paid.includes(m[a.winner])),
           "The sole finalist must be present and paid.",
         );
         m.advance = a.winner;
@@ -832,11 +936,12 @@ export function apply(
         requireState(m.hold === "Bye review" && m.empty?.length === 1);
         const side = m.empty[0] === "a" ? "b" : "a";
         requireState(
-          s.attendance[m[side]] === true && s.paid.includes(m[side]),
+          s.attendance[m[side]] === true &&
+            (s.format.fee === 0 || s.paid.includes(m[side])),
           "Check in the remaining player before approving the bye.",
         );
         m.advance = side;
-        m.outcome = "Bye";
+        m.outcome = qualifier ? "Walkover" : "Bye";
       }
       delete m.hold;
       advance(s, m);
@@ -877,11 +982,20 @@ export function apply(
             : s.current >= first && pos >= s.current),
       );
       const name = m[a.side];
+      const reserveDue =
+        a.kind === "cash" &&
+        s.attendance[name] === true &&
+        !s.paid.includes(name) &&
+        s.callups?.some(
+          (r) => r.venue && r.uid === s.seats[m.seats[a.side === "a" ? 0 : 1]],
+        );
       requireState(
         m.status === "Scheduled" &&
-          (!m.hold || m.hold === "Bye review") &&
+          (!m.hold ||
+            m.hold === "Bye review" ||
+            (m.hold === "Decision required" && m.empty?.length === 1)) &&
           !m.empty?.includes(a.side) &&
-          s.attendance[name] === undefined,
+          (s.attendance[name] === undefined || reserveDue),
         "Attendance has already been recorded.",
       );
 
@@ -892,7 +1006,9 @@ export function apply(
       if (at !== undefined) {
         const arriving = a.kind === "cash" || a.present;
         requireState(
-          arriving ? at >= open && at <= cutoff : at > cutoff,
+          arriving
+            ? (at >= open && at <= cutoff + autoSettleGrace) || reserveDue
+            : at > cutoff,
           "Check the arrival deadline before recording attendance.",
         );
       }
@@ -917,7 +1033,7 @@ export function apply(
         if (a.present && !s.paid.includes(name))
           redeemCredit(s, m.seats[a.side === "b" ? 1 : 0]);
         requireState(
-          !a.present || s.paid.includes(name),
+          !a.present || s.format.fee === 0 || s.paid.includes(name),
           "Record the R" + s.format.fee + " cash fee before play.",
         );
         s.attendance[name] = a.present;
@@ -975,8 +1091,8 @@ export function apply(
         !ready(m, s.format) &&
           s.attendance[m.a] &&
           s.attendance[m.b] &&
-          s.paid.includes(m.a) &&
-          s.paid.includes(m.b),
+          (s.format.fee === 0 ||
+            (s.paid.includes(m.a) && s.paid.includes(m.b))),
         "Both players must check in and pay.",
       );
 
@@ -1159,18 +1275,28 @@ export function verify(s: State) {
   results(s);
 
   // A full draw must seat every place, and each player in a real match must be in a slot they offered.
-  if (s.seats.length)
+  if (s.seats.length) {
+    const c = calendar(s.monday, s.format);
     requireState(
       s.seats.length === s.format.places &&
         s.seats.every((id, i) => {
           const slot = s.fixtures[firstMatch(s, i)]?.slot;
+          const venue = s.callups?.some(
+            (c) => c.uid === id && c.seat === i && c.venue,
+          );
           return s.entries.some(
             (e) =>
               e.player === id &&
-              (slot === undefined || e.available.includes(slot)),
+              (slot === undefined ||
+                e.available.includes(slot) ||
+                (venue &&
+                  e.available.some(
+                    (n) => c.slots[n].date === c.slots[slot].date,
+                  ))),
           );
         }),
     );
+  }
 }
 
 // Builds the view one user is allowed to see. Each role gets a different subset of the data.
@@ -1205,6 +1331,36 @@ export function project(s: State, role: Role, uid: string): Desk {
       : {}),
     ...operationsView(s, role, uid),
   };
+  // The desk sees only reserve names and dates needed for venue check-in.
+  if (
+    role !== "player" &&
+    s.phase === "Playing" &&
+    s.current < roundSize(s.format, 0)
+  )
+    d.venueReserves = playDates(s).flatMap((date) =>
+      askedReserves(s, date).map((id) => ({
+        uid: id,
+        name: entries.find((e) => e.player === id)!.name,
+        date,
+        here: s.reserveHere?.[date]?.includes(id) ?? false,
+      })),
+    );
+  if (role === "player")
+    d.dayChecks = playDates(s).flatMap((date) => {
+      const reserve = askedReserves(s, date).includes(uid);
+      return reserve || askedPlayers(s, date).includes(uid)
+        ? [
+            {
+              date,
+              ...answerWindow(s, date),
+              reserve,
+              ...(s.answers?.[date]?.[uid]
+                ? { answer: s.answers[date][uid] }
+                : {}),
+            },
+          ]
+        : [];
+    });
   // Organisers see the draw checks, and the offers during confirmation.
   if (role === "organiser") {
     if (s.phase === "Draw review" && s.drawChecks) d.drawChecks = s.drawChecks;
@@ -1230,13 +1386,7 @@ export function project(s: State, role: Role, uid: string): Desk {
     const arrivals = new Set(
       s.phase === "Playing"
         ? s.fixtures.flatMap((m, i) =>
-            (
-              friday
-                ? i >= first && i < roundStart(s.format, 2) && m.id !== "Final"
-                : i < first
-            )
-              ? [m.a, m.b]
-              : [],
+            (friday ? i >= first : i < first) ? [m.a, m.b] : [],
           )
         : [],
     );
@@ -1283,6 +1433,7 @@ export function project(s: State, role: Role, uid: string): Desk {
   const index = seats.indexOf(uid);
   const seat =
     index >= 0 &&
+    !s.freed?.some((f) => f.uid === uid && f.seat === index) &&
     !s.declines?.includes(uid) &&
     !["Registration", "Draw review", "Cancelled"].includes(s.phase)
       ? s.fixtures[firstMatch(s, index)].id

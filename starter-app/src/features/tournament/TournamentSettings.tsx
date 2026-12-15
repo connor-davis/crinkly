@@ -4,6 +4,7 @@ import { ChevronRight } from "lucide-react";
 import { Card } from "../../components/ui/card";
 import { Disclosure } from "../../components/Disclosure";
 import { Community } from "./Community";
+import { OverviewDayCheck } from "./DayCheckCard";
 import { timed } from "../../app/firebase";
 import { type Role } from "../../app/demo";
 import { areas } from "../../app/model";
@@ -52,6 +53,7 @@ export function Settings({
       <p className="ws-brief">
         {role[0].toUpperCase() + role.slice(1)} · Crinkly Waterfall
       </p>
+      {role === "player" && <OverviewDayCheck />}
       <div className="settingsGrid">
         <Card className="settingPanel settingsSection">
           <h2>Championship</h2>

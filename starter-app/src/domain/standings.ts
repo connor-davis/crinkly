@@ -4,6 +4,7 @@ import { abnormalReasons } from "./desk";
 import type { State } from "./competition";
 import type { History } from "./draw";
 import { calendar } from "./calendar";
+import { fixtureDate as cDate } from "./dayCheck";
 import {
   byesFor,
   feedersOf,
@@ -110,7 +111,11 @@ export function results(s: State, live = false) {
         (playing && m.status === "Provisional"),
     );
     check(!approved || !m.hold);
-    if (!playing && !closed) check(!m.hold);
+    if (!playing && !closed)
+      check(
+        !m.hold ||
+          (s.phase === "Confirmation" && index < first && !!s.freed?.length),
+      );
     if (m.advance !== undefined) check(m.advance === "a" || m.advance === "b");
 
     // Work out who should be playing: the seeded players, or the winners of the earlier matches.
@@ -142,7 +147,13 @@ export function results(s: State, live = false) {
       empty.length ===
         (stage
           ? feeders.filter((id) => vacancies.has(id)).length
-          : Number(index < byes)),
+          : Number(index < byes) +
+            (s.freed ?? []).filter(
+              (f) =>
+                f.date === cDate(s, index) &&
+                m.seats.includes(f.seat) &&
+                s.seats[f.seat] === f.uid,
+            ).length),
     );
     // A first-round match carries its slot, unless it is a bye. Its seats are in draw order.
     if (!stage)
@@ -159,16 +170,19 @@ export function results(s: State, live = false) {
       const id = j === 0 ? a : b;
       const vacant = stage
         ? vacancies.has(feeders[j])
-        : index < byes && side === "b";
+        : (index < byes && side === "b") ||
+          (s.freed ?? []).some(
+            (f) => f.seat === m.seats[j] && s.seats[f.seat] === f.uid,
+          );
       check(empty.includes(side) === vacant);
       check(
         m[side] ===
-          (id
-            ? participants.get(id)
-            : vacant
-              ? stage
-                ? "Vacant"
-                : "Bye"
+          (vacant
+            ? stage || index >= byes
+              ? "Vacant"
+              : "Bye"
+            : id
+              ? participants.get(id)
               : feeders[j] + " winner"),
       );
     }
@@ -185,7 +199,10 @@ export function results(s: State, live = false) {
           continue;
         }
         check(
-          m.outcome === (m.id === "Final" ? "Walkover" : "Bye") &&
+          m.outcome ===
+            (m.id === "Final" || (!stage && index >= byes)
+              ? "Walkover"
+              : "Bye") &&
             empty.length === 1 &&
             m.advance &&
             !empty.includes(m.advance),
@@ -283,20 +300,11 @@ export function results(s: State, live = false) {
     // Each way a match can end has its own rule for the score and the advancing side.
     switch (m.outcome) {
       case "Vacancy":
-        check(
-          approved &&
-            (index < second || m.id === "Final") &&
-            !m.advance &&
-            !frames.length,
-        );
+        check(approved && !m.advance && !frames.length);
         vacancies.add(m.id);
         continue;
       case "Walkover":
-        check(
-          m.advance &&
-            !frames.length &&
-            (index < second || (m.id === "Final" && approved)),
-        );
+        check(m.advance && !frames.length);
         break;
       case "Lag":
         check(m.advance && x === y && score < limit);

@@ -1,6 +1,10 @@
 // Match time helpers: check-in windows, deadline text and a clock that updates at each deadline.
 import { useEffect, useState } from "react";
-import { arrivalWindow, calendar } from "../../domain/calendar";
+import {
+  arrivalWindow,
+  autoSettleGrace,
+  calendar,
+} from "../../domain/calendar";
 import type { Format } from "../../domain/format";
 import { timed } from "../../app/firebase";
 
@@ -34,16 +38,23 @@ export function arrivalStatus(
   );
   const early = timed && now < open;
   const late = timed && now > cutoff;
+  const closed = timed && now > cutoff + autoSettleGrace;
 
   // The buttons and the label text that depend on those checks.
   return {
-    canArrive: !early && !late,
+    canArrive: !early && !closed,
     canMarkAbsent: !timed || late,
     label: early
       ? "Check-in opens " + deadline(open) + " SAST."
-      : (late ? "Check-in closed " : "Check in by ") +
-        deadline(cutoff) +
-        " SAST.",
+      : late && !closed
+        ? "Arrival cutoff was " +
+          deadline(cutoff) +
+          ". Staff can record arrivals until " +
+          deadline(cutoff + autoSettleGrace) +
+          " SAST."
+        : (closed ? "Check-in closed " : "Check in by ") +
+          deadline(cutoff) +
+          " SAST.",
   };
 }
 
@@ -66,10 +77,17 @@ export function useMatchTime(monday: string, ticking = false, format?: Format) {
       ...c.slots.map((s) => [
         s.open,
         s.arrival + 1,
+        s.arrival + autoSettleGrace + 1,
         s.at,
         s.at + slotMs - 600000,
       ]),
-      ...c.knockouts.map((k) => [k.open, k.arrival + 1, k.at, k.end - 600000]),
+      ...c.knockouts.map((k) => [
+        k.open,
+        k.arrival + 1,
+        k.arrival + autoSettleGrace + 1,
+        k.at,
+        k.end - 600000,
+      ]),
     ].flat();
 
     // Timer id, so the next refresh can cancel the one before it.

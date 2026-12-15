@@ -5,7 +5,7 @@ import { canRecordAdvance, type Action, type Desk } from "./desk";
 import type { Role } from "../app/demo";
 import { arrivalWindow, calendar, confirmationDeadline } from "./calendar";
 import { roundSize } from "./format";
-import { addDays, dayName, moment } from "./format";
+import { dayName } from "./format";
 
 // One entry-fee payment. Its state moves through received, refund or credit choices.
 type Payment = {
@@ -472,54 +472,6 @@ export function operate(
       );
       if (a.kind === "approveRefund") removeFromPot(s, p, "Refund due");
       else keepForBar(s, p);
-      break;
-    }
-
-    // A player cannot make their first match. They may say so until the answer time on the day before.
-    case "cantMakeIt": {
-      const pos = s.seats.indexOf(uid);
-      const index = firstMatch(s, pos);
-      const m = s.fixtures[index];
-      ensure(
-        role === "player" &&
-          ["Confirmation", "Playing"].includes(s.phase) &&
-          pos >= 0 &&
-          m?.slot !== undefined &&
-          m.status === "Scheduled" &&
-          s.attendance[placed(s, pos).name] === undefined &&
-          !s.declines?.includes(uid) &&
-          !s.cantMakeIt?.includes(uid),
-        "You can only say you cannot make it before your first match.",
-      );
-      ensure(
-        at === undefined ||
-          at <= moment(addDays(c.slots[m.slot!].date, -1), s.format.answerBy),
-        "The time to say you cannot make it has passed. Contact the organiser.",
-      );
-      // An open swap with this player can no longer go ahead.
-      for (const r of s.proposals ?? [])
-        if (awaiting(r) && [r.first, r.second].includes(uid))
-          r.state = "Expired";
-
-      // Before the draw locks the place goes to the next reserve. After that the place stays
-      // empty, and the match is settled on the night.
-      if (s.phase === "Confirmation" && offerReserve(s, pos, at ?? c.release)) {
-        if (s.acknowledgements.includes(uid)) {
-          s.acknowledgements = s.acknowledgements.filter((id) => id !== uid);
-          s.confirmed--;
-        }
-        s.lapsed = [...(s.lapsed ?? []), uid];
-        s.declines = [...(s.declines ?? []), uid];
-      } else s.cantMakeIt = [...(s.cantMakeIt ?? []), uid];
-
-      // A player who paid in advance asks for the fee back. The organiser decides.
-      const payment = s.payments?.find(
-        (p) => p.player === uid && p.state === "Received",
-      );
-      if (payment) {
-        payment.state = "Refund requested";
-        s.paid = s.paid.filter((n) => n !== player(s, uid).name);
-      }
       break;
     }
 
