@@ -3,24 +3,32 @@ import { useState } from "react";
 import { Button } from "../../components/ui/button";
 import { confirmationDeadline } from "../../domain/calendar";
 import { allocate, nextReserve, type Entry } from "../../domain/draw";
+import { dayName, roundSize } from "../../domain/format";
 import { Check, Facts, Note, OptionField, Panel } from "./WorkspaceParts";
 import { demoCalendar, localDate } from "./workspaceHelpers";
 
-// Builds 20 fake entries and runs the real allocation rules on them. Nothing is saved.
+// The demo tournament's places and qualifier slots.
+const { places } = demoCalendar.format;
+const slotCount = demoCalendar.slots.length;
+
+// Builds four more fake entries than there are places and runs the real allocation rules on them. Nothing is saved.
 function simulateDraw(restricted: boolean) {
-  const slots = Array.from({ length: restricted ? 7 : 8 }, (_, index) => index);
-  const entries: Entry[] = Array.from({ length: 20 }, (_, index) => ({
+  const slots = Array.from(
+    { length: slotCount - (restricted ? 1 : 0) },
+    (_, index) => index,
+  );
+  const entries: Entry[] = Array.from({ length: places + 4 }, (_, index) => ({
     id: "entry-" + String(index + 1).padStart(2, "0"),
     player: "Entrant " + (index + 1),
     receivedAt:
       (index < 4 ? demoCalendar.priorityOpen : demoCalendar.publicOpen) +
       index * 60_000,
-    friday: true,
-    available: index < 16 ? slots : [index - 16],
+    knockouts: true,
+    available: index < places ? slots : [index - places],
     preferred:
-      index < 16
+      index < places
         ? Math.min(Math.floor(index / 2), slots.length - 1)
-        : index - 16,
+        : index - places,
   }));
 
   const prior = new Set(entries.slice(0, 4).map((entry) => entry.player));
@@ -37,8 +45,8 @@ export function Draw() {
     <div className="ws-split">
       <Panel title="Allocation preview">
         <p>
-          Try 20 synthetic entries for 16 seats, including four eligible
-          returning reserves.
+          Try {places + 4} synthetic entries for {places} seats, including four
+          eligible returning reserves.
         </p>
         <Check
           checked={restricted}
@@ -47,7 +55,7 @@ export function Draw() {
             setResult(undefined);
           }}
         >
-          Leave Q8 without compatible entrants
+          Leave Q{roundSize(demoCalendar.format, 0)} without compatible entrants
         </Check>
         <Button
           type="button"
@@ -64,20 +72,31 @@ export function Draw() {
                   : "Incomplete sample draw"}
               </strong>
               <p>
-                {result.seats.filter(Boolean).length} of 16 seats filled ·{" "}
-                {result.waiting.length} waiting · Unpublished
+                {result.byes.length + result.matches.length * 2} of {places}{" "}
+                seats filled · {result.waiting.length} waiting · Unpublished
               </p>
             </div>
             <ul className="ws-preview-list">
-              {demoCalendar.qualifiers.map((qualifier, index) => (
-                <li key={qualifier.id}>
-                  <strong>{qualifier.id}</strong>
-                  <span>
-                    {result.seats[index * 2]?.player ?? "Vacant"} /{" "}
-                    {result.seats[index * 2 + 1]?.player ?? "Vacant"}
-                  </span>
-                </li>
-              ))}
+              {Array.from(
+                { length: roundSize(demoCalendar.format, 0) },
+                (_, index) => {
+                  // The byes come first, then the real matches in order.
+                  const bye = result.byes[index];
+                  const match = result.matches[index - result.byes.length];
+                  return (
+                    <li key={index}>
+                      <strong>Q{index + 1}</strong>
+                      <span>
+                        {bye
+                          ? bye.player + " / Bye"
+                          : (match?.a.player ?? "Vacant") +
+                            " / " +
+                            (match?.b.player ?? "Vacant")}
+                      </span>
+                    </li>
+                  );
+                },
+              )}
             </ul>
             <ReserveOffer waiting={result.waiting} />
           </div>
@@ -92,7 +111,7 @@ export function Draw() {
             ],
             [
               "Availability",
-              "At least one eligible qualifier slot and mandatory Friday check-in",
+              "At least one eligible qualifier slot and mandatory knockout check-in",
             ],
             [
               "Opponent balance",
@@ -138,9 +157,9 @@ function ReserveOffer({ waiting }: { waiting: Entry[] }) {
       <div className="ws-pair">
         <OptionField
           label="Seat to reoffer"
-          options={demoCalendar.qualifiers.map((q, index) => ({
+          options={demoCalendar.slots.map((slot, index) => ({
             value: String(index),
-            label: q.id,
+            label: dayName(slot.date).slice(0, 3) + " " + slot.time,
           }))}
           value={slot}
           onChange={setSlot}

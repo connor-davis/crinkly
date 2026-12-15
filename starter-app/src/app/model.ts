@@ -1,5 +1,6 @@
 // The shapes and rules for matches, the public board and the event layout.
 import { z } from "zod";
+import { format } from "../domain/format";
 
 // One match on the board. The schema is strict, so unknown fields are rejected.
 export const match = z
@@ -11,6 +12,10 @@ export const match = z
     b: z.string(),
     x: z.number(),
     y: z.number(),
+    // The draw seats of the two players, or -1 where no player is there yet.
+    seats: z.tuple([z.int().min(-1).max(63), z.int().min(-1).max(63)]),
+    // For a first-round match, the qualifier slot it is played in. A bye has none.
+    slot: z.int().min(0).max(63).optional(),
     status: z.enum(["Approved", "Scheduled", "Provisional"]),
     empty: z
       .array(z.enum(["a", "b"]))
@@ -40,19 +45,13 @@ export const board = z
     name: z.string().optional(),
     monday: z.iso.date().optional(),
     phase: z.string().optional(),
+    // The format of the tournament: places, rounds, dates, fee and prize split.
+    format: format.optional(),
   })
   .strict();
 
 // The TypeScript type of one match, taken from the match schema.
 export type Match = z.infer<typeof match>;
-
-// The stages of the event in order, with the match ids in each.
-export const stages = [
-  { name: "Qualifiers", ids: ["Q1", "Q4", "Q5", "Q8", "Q3", "Q2", "Q7", "Q6"] },
-  { name: "Quarter-finals", ids: ["QF1", "QF2", "QF3", "QF4"] },
-  { name: "Semi-finals", ids: ["SF1", "SF2"] },
-  { name: "Final", ids: ["Final"] },
-];
 
 // The menu links for each role. Each pair is a path and its label.
 export const areas = {
@@ -83,14 +82,3 @@ export const areas = {
     ["/organiser/audit", "Audit"],
   ],
 } as const;
-
-// How many wins a match needs, based on its round. Throws for an unknown match.
-export function winsRequired(id: string) {
-  if (/^Q[1-8]$/.test(id)) return 2;
-  if (/^(QF[1-4]|SF[12])$/.test(id)) return 3;
-  if (id === "Final") return 4;
-  throw Error("Unknown match");
-}
-
-// The best-of length for a match: double the wins needed, minus one.
-export const bestOf = (id: string) => winsRequired(id) * 2 - 1;

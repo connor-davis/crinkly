@@ -6,12 +6,17 @@ import { Button } from "../../components/ui/button";
 import { Label } from "../../components/ui/label";
 import { Input } from "../../components/ui/input";
 import type { Action, Desk } from "../../domain/desk";
+import { defaultFormat } from "../../domain/format";
 
 // What a screen calls to send one desk action to the server.
 export type Send = (action: Action) => void;
 
 // The props every desk screen receives: the desk state and the send function.
 export type Props = { d: Desk; send: Send };
+
+// The format of the tournament on the desk. A desk without one is a plain week, even before any date is set.
+export const formatOf = (d: Desk) =>
+  d.format ?? defaultFormat(d.monday || "2027-02-08");
 
 // A white card with a heading, used to group related content.
 export function Panel({

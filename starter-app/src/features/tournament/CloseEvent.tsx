@@ -67,7 +67,7 @@ export function CloseEvent({ d, send }: { d: Desk; send: Send }) {
           onCheckedChange={(v) => approve(v === true)}
         />
         {d.fixtures.at(-1)?.outcome === "Vacancy"
-          ? "I verified ratings, returned all due refunds and set aside outstanding R100 credits"
+          ? "I verified ratings, returned all due refunds and set aside outstanding entry credits"
           : "I approve the ratings and confirm R" + d.pot + " in retained fees"}
       </Label>
       <Button

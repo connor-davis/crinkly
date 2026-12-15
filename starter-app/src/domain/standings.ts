@@ -1,16 +1,18 @@
 // Standings: checks the recorded results, then builds ratings, the top ten and the meetings list.
 import { DecisionError } from "./validation";
-import { stages, winsRequired } from "../app/model";
 import { abnormalReasons } from "./desk";
 import type { State } from "./competition";
 import type { History } from "./draw";
 import { calendar } from "./calendar";
-
-// Play order is chronological. The order in stages is the bracket's feeder order.
-const fixtureOrder = [
-  ...Array.from({ length: 8 }, (_, i) => "Q" + (i + 1)),
-  ...stages.slice(1).flatMap((stage) => stage.ids),
-];
+import {
+  byesFor,
+  feedersOf,
+  ids,
+  race,
+  roundOf,
+  roundSize,
+  roundStart,
+} from "./format";
 
 // Stops with a clear message when the saved data does not add up.
 // This catches damaged or edited results before anything is shown.
@@ -24,6 +26,11 @@ function check(ok: unknown): asserts ok {
 // Reconstruct player identity from the approved bracket, never from a mutable profile.
 // live adds frames already recorded in the match in progress. Draws never use it.
 export function results(s: State, live = false) {
+  // Play order is chronological, and the stored matches follow it.
+  const fixtureOrder = ids(s.format);
+  const first = roundSize(s.format, 0);
+  const byes = byesFor(s.format, s.format.places);
+  const second = roundStart(s.format, 2);
   // Basic facts about the event: is it drawn, closed or being played.
   const drawn = s.fixtures.length > 0;
   const closed = ["Complete", "Abandoned", "Reconciliation"].includes(s.phase);
@@ -37,16 +44,18 @@ export function results(s: State, live = false) {
   );
   // A closed event sits on the last match. A running one is playing, or still at the start.
   check(
-    closed ? s.current === fixtureOrder.length - 1 : playing || s.current === 0,
+    closed
+      ? s.current === fixtureOrder.length - 1
+      : playing || s.current === (drawn ? byes : 0),
   );
 
-  // A drawn event has all fixtures and sixteen unique seats. An undrawn one has no seats.
+  // A drawn event has all fixtures and a unique seat for every place. An undrawn one has no seats.
   check(
     drawn
       ? !["Setup", "Registration"].includes(s.phase) &&
           s.fixtures.length === fixtureOrder.length &&
-          s.seats.length === 16 &&
-          new Set(s.seats).size === 16
+          s.seats.length === s.format.places &&
+          new Set(s.seats).size === s.format.places
       : ["Setup", "Registration", "Cancelled"].includes(s.phase) &&
           !s.seats.length,
   );
@@ -70,7 +79,7 @@ export function results(s: State, live = false) {
         (match.id === "Final"
           ? (match.outcome === "Vacancy" || match.outcome === "Walkover") &&
             match.advance !== absence.side
-          : !/^Q[1-8]$/.test(match.id) &&
+          : roundOf(s.format, s.fixtures.indexOf(match)) > 0 &&
             match.outcome === "Vacancy" &&
             match.empty?.length === 1),
     );
@@ -105,12 +114,11 @@ export function results(s: State, live = false) {
     if (m.advance !== undefined) check(m.advance === "a" || m.advance === "b");
 
     // Work out who should be playing: the seeded players, or the winners of the earlier matches.
-    const stage = stages.findIndex((r) => r.ids.includes(m.id));
-    const i = stages[stage].ids.indexOf(m.id) * 2;
-    const feeders = stage ? stages[stage - 1].ids.slice(i, i + 2) : [];
+    const stage = roundOf(s.format, index);
+    const feeders = feedersOf(s.format, m.id);
     const [a, b] = stage
       ? feeders.map((id) => winners.get(id))
-      : s.seats.slice(index * 2, index * 2 + 2);
+      : m.seats.map((seat) => (seat < 0 ? undefined : s.seats[seat]));
 
     // Empty seats are byes or vacancies. They must match the feeder matches.
     const empty = m.empty ?? [];
@@ -129,19 +137,38 @@ export function results(s: State, live = false) {
             ) === (!empty.includes(side) && m.advance !== side),
         ),
       );
-    check(empty.length === feeders.filter((id) => vacancies.has(id)).length);
+    // A bye is an empty side in the first round. Later empty sides come from vacant earlier matches.
+    check(
+      empty.length ===
+        (stage
+          ? feeders.filter((id) => vacancies.has(id)).length
+          : Number(index < byes)),
+    );
+    // A first-round match carries its slot, unless it is a bye. Its seats are in draw order.
+    if (!stage)
+      check(
+        index < byes
+          ? m.slot === undefined && m.seats[0] === index && m.seats[1] === -1
+          : m.slot !== undefined &&
+              m.seats[0] === byes + 2 * (index - byes) &&
+              m.seats[1] === m.seats[0] + 1,
+      );
 
     // Check each side: the player in it, and whether the seat is empty.
     for (const [j, side] of (["a", "b"] as const).entries()) {
       const id = j === 0 ? a : b;
-      const vacant = vacancies.has(feeders[j]);
+      const vacant = stage
+        ? vacancies.has(feeders[j])
+        : index < byes && side === "b";
       check(empty.includes(side) === vacant);
       check(
         m[side] ===
           (id
             ? participants.get(id)
             : vacant
-              ? "Vacant"
+              ? stage
+                ? "Vacant"
+                : "Bye"
               : feeders[j] + " winner"),
       );
     }
@@ -191,24 +218,24 @@ export function results(s: State, live = false) {
       check(
         !frames.length &&
           (m.status === "Scheduled" ||
-            (index < 12 && m.outcome === "Walkover")),
+            (index < second && m.outcome === "Walkover")),
       );
     // Pre-change approvals must retain their original race length during replay.
     const historical =
       !s.formatVersion &&
-      index < 8 &&
+      index < first &&
       m.status === "Approved" &&
       Math.max(m.x, m.y) === 3;
     if (m.legacyBestOf !== undefined)
       check(
         m.legacyBestOf === 5 &&
-          index < 8 &&
+          index < first &&
           m.status === "Approved" &&
           Math.max(m.x, m.y) === 3,
       );
 
     // How many frames a side needs to win this match.
-    const limit = m.legacyBestOf || historical ? 3 : winsRequired(m.id);
+    const limit = m.legacyBestOf || historical ? 3 : race(s.format, m.id);
 
     // Count the frames won by each side, and check each frame as we go.
     let x = 0,
@@ -242,7 +269,8 @@ export function results(s: State, live = false) {
     // A held match has no result yet. Each kind of hold has its own rule.
     if (m.hold) {
       check(!m.advance && !m.outcome);
-      if (m.hold === "Vacant") check(m.status === "Scheduled" && index < 12);
+      if (m.hold === "Vacant")
+        check(m.status === "Scheduled" && index < second);
       else
         check(
           ["Lag in progress", "Suspended"].includes(m.hold) &&
@@ -257,7 +285,7 @@ export function results(s: State, live = false) {
       case "Vacancy":
         check(
           approved &&
-            (index < 12 || m.id === "Final") &&
+            (index < second || m.id === "Final") &&
             !m.advance &&
             !frames.length,
         );
@@ -267,7 +295,7 @@ export function results(s: State, live = false) {
         check(
           m.advance &&
             !frames.length &&
-            (index < 12 || (m.id === "Final" && approved)),
+            (index < second || (m.id === "Final" && approved)),
         );
         break;
       case "Lag":
@@ -300,10 +328,10 @@ export function results(s: State, live = false) {
   // Every recorded frame must have been used by exactly one match.
   check(count === s.frames.length);
 
-  // A closed event must have all fifteen matches approved, and a final result.
+  // A closed event must have every match approved, and a final result.
   if (closed)
     check(
-      s.fixtures.length === 15 &&
+      s.fixtures.length === fixtureOrder.length &&
         s.fixtures.every((m) => m.status === "Approved") &&
         (s.phase === "Complete"
           ? winners.has("Final")
@@ -377,7 +405,7 @@ export function rebuild(events: State[], live = false) {
     // Each tournament may only appear once.
     check(!seen.has(s.id || s.monday));
     seen.add(s.id || s.monday);
-    const eventStart = calendar(s.monday).start;
+    const eventStart = calendar(s.monday, s.format).start;
 
     // Seated players start at 1500 if they have no rating yet.
     for (const e of s.entries)

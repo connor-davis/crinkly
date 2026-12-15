@@ -1,6 +1,7 @@
 // Staff scoring page: draft frame tally, abnormal frame reasons and frame rules.
-import { useState } from "react";
+import { useContext, useState } from "react";
 import type { Match } from "../../app/model";
+import { publicBoard } from "../../app/sessionContext";
 import { Button } from "../../components/ui/button";
 import { Facts, MatchTool, OptionField, Panel } from "./WorkspaceParts";
 import { abnormalReasons, margins, raceTo } from "./workspaceHelpers";
@@ -19,7 +20,8 @@ function ScoreSheet({ match }: { match: Match }) {
 
   const x = frames.filter((frame) => frame.winner === "a").length;
   const y = frames.length - x;
-  const target = raceTo(match);
+  const { format } = useContext(publicBoard);
+  const target = raceTo(match, format);
   const complete = x === target || y === target;
   const player = (side: "a" | "b") => (side === "a" ? match.a : match.b);
 

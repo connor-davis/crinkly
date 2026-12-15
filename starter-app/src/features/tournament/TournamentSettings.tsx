@@ -16,12 +16,12 @@ export const tools: Record<string, string> = {
   "/player/register": "Choose available nights and a preferred time.",
   "/player/fixtures": "Your confirmed fixtures, scores and fee status.",
   "/player/swaps": "Request an exchange or respond to an offer.",
-  "/staff/attendance": "Record advance cash, arrivals and Friday check-in.",
+  "/staff/attendance": "Record advance cash, arrivals and knockout check-in.",
   "/player/receipts": "View your entry fees, refunds, credits and prizes.",
   "/staff/scoring": "Record frames, time decisions and exceptions.",
   "/staff/incidents": "Report an issue for the organiser.",
   "/organiser/draw": "Review the field, reserves and confirmations.",
-  "/organiser/payments": "Reconcile R100 cash, advances and refunds.",
+  "/organiser/payments": "Reconcile cash, advances and refunds.",
   "/organiser/review": "Decide swaps and resolve incidents.",
   "/organiser/ratings": "Verify the private history of approved frames.",
   "/organiser/audit": "Trace committed actions by operator and time.",
@@ -57,7 +57,7 @@ export function Settings({
           <h2>Championship</h2>
           <p>
             {desk?.monday
-              ? weekDates(desk.monday).range + " · " + desk.phase
+              ? weekDates(desk.monday, desk.format).range + " · " + desk.phase
               : "No tournament scheduled"}
           </p>
           {areas[role].slice(1, primary).map(([to, title], i) => (

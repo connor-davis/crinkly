@@ -1,20 +1,21 @@
-// The draw engine. It places players into the eight first-round slots and balances the pairs.
+// The draw engine. It gives byes to the first players, places the rest into the qualifier slots and balances the pairs.
 import { z } from "zod";
 import { eligibility, type Calendar } from "./calendar";
+import { byesFor, realMatches } from "./format";
 
-// One of the eight first-round slots, numbered 0 to 7.
-const slot = z.int().min(0).max(7);
+// One qualifier slot, numbered from 0. A bracket has at most sixty-four of them.
+const slot = z.int().min(0).max(63);
 
 // One player's sign-up for the draw. The schema refuses extra or repeated fields.
 export const registration = z.strictObject({
   id: z.string().min(1),
   player: z.string().min(1),
   receivedAt: z.int(),
-  friday: z.literal(true),
+  knockouts: z.literal(true),
   available: z
     .array(slot)
     .min(1)
-    .max(8)
+    .max(64)
     .refine((a) => new Set(a).size === a.length),
   preferred: slot.optional(),
 });
@@ -35,8 +36,9 @@ type Seat = Entry | null;
 // Makes a key for a pair of players. The names are sorted, so the order does not matter.
 const pair = (a: string, b: string) => JSON.stringify([a, b].sort());
 
-// Builds the draw. It places as many players as it can, then balances the pairs.
-// It returns the seats, the players who did not fit, and the balance cost before and after.
+// Builds the draw. The first players by priority and sign-up get the byes, and never by rating.
+// The rest are placed in the slots they ticked, two to a match, and then balanced.
+// It returns the matches, the byes, the players who did not fit, and the balance cost before and after.
 export function allocate(
   event: Calendar,
   entries: Entry[],
@@ -68,23 +70,33 @@ export function allocate(
         Number(b.priority) - Number(a.priority) ||
         a.e.receivedAt - b.e.receivedAt ||
         a.e.id.localeCompare(b.e.id, "en"),
-    );
+    )
+    .map(({ e }) => e);
 
-  // Sixteen seats: two per first-round slot.
-  const seats: Seat[] = Array(16).fill(null);
+  // The byes go to the first players in draw order. The rest need a seat in a real match.
+  const { format } = event;
+  const byes = ordered.slice(0, byesFor(format, format.places));
+  const rest = ordered.slice(byes.length);
+  const needed = realMatches(format, format.places) * 2;
+
+  // Every slot holds one match for each table, and every match has two seats.
+  const perSlot = format.rounds[0].tables * 2;
+  const seats: Seat[] = Array(event.slots.length * perSlot).fill(null);
+  const at = (seat: number) => Math.floor(seat / perSlot);
 
   // Try to seat one player. If the seat is taken, try to move that player along.
   // The visited set stops the search from going round in circles.
   function place(e: Entry, visited: Set<number>): boolean {
     // Try the preferred slot first, then the lowest slot numbers.
     const options = e.available
-      .slice()
+      .filter((i) => i < event.slots.length)
       .sort(
         (a, b) =>
           Number(b === e.preferred) - Number(a === e.preferred) || a - b,
       );
     for (const i of options)
-      for (const s of [i * 2, i * 2 + 1]) {
+      for (let k = 0; k < perSlot; k++) {
+        const s = i * perSlot + k;
         if (visited.has(s)) continue;
         visited.add(s);
         const other = seats[s];
@@ -96,9 +108,37 @@ export function allocate(
     return false;
   }
 
-  // Place each player in turn. Anyone who does not fit goes on the waiting list.
-  const waiting: Entry[] = [];
-  for (const { e } of ordered) if (!place(e, new Set())) waiting.push(e);
+  // Place each player in turn until every real seat is taken.
+  let placed = 0;
+  for (const e of rest) {
+    if (placed >= needed) break;
+    if (place(e, new Set())) placed++;
+  }
+
+  // A match with only one player cannot be played. Move one single into the other's match
+  // when that player ticked the slot. Whoever is still alone goes back to the waiting list.
+  const single = (m: number) => !seats[m * 2] !== !seats[m * 2 + 1];
+  const matchCount = seats.length / 2;
+  for (;;) {
+    const lone = Array.from({ length: matchCount }, (_, m) => m).filter(single);
+    let moved = false;
+    for (const i of lone)
+      for (const j of lone) {
+        if (i === j || moved) continue;
+        const from = seats[i * 2] ?? seats[i * 2 + 1]!;
+        const target = seats[j * 2] ? j * 2 + 1 : j * 2;
+        if (!from.available.includes(at(target))) continue;
+        seats[seats[i * 2] ? i * 2 : i * 2 + 1] = null;
+        seats[target] = from;
+        moved = true;
+      }
+    if (!moved) break;
+  }
+  for (let m = 0; m < matchCount; m++)
+    if (single(m)) {
+      seats[m * 2] = seats[m * 2 + 1] = null;
+      placed--;
+    }
 
   // Only past matches that were played, and that came before this event, count.
   const played = history.filter((h) => h.played && h.eventStart < event.start);
@@ -119,22 +159,24 @@ export function allocate(
     penalties.set(k, penalties.get(k)! + 150);
   }
 
+  // The seats that are taken. Balancing only swaps these, so they never change.
+  const taken = seats.flatMap((e, i) => (e ? [i] : []));
+  const fullMatches = taken.filter((i) => i % 2 === 0);
+
   // Works out how unfair the current draw is. Lower is better.
   // It adds the rating gap and repeat penalties for each pair, plus 75 per missed preference.
   function cost() {
     let total = 0;
-    for (let i = 0; i < 16; i += 2) {
-      const a = seats[i],
-        b = seats[i + 1];
-      // Skip pairs that are not full yet.
-      if (!a || !b) continue;
+    for (const i of fullMatches) {
+      const a = seats[i]!,
+        b = seats[i + 1]!;
       // A player with no rating counts as 1500.
       total +=
         Math.abs(
           (ratings.get(a.player) ?? 1500) - (ratings.get(b.player) ?? 1500),
         ) + (penalties.get(pair(a.player, b.player)) ?? 0);
       for (const e of [a, b])
-        if (e.preferred !== undefined && e.preferred !== i / 2) total += 75;
+        if (e.preferred !== undefined && e.preferred !== at(i)) total += 75;
     }
     // Refuse a result that is not a real number. That means the inputs are bad.
     if (!Number.isFinite(total)) throw Error("Invalid balance inputs");
@@ -150,48 +192,58 @@ export function allocate(
   const originalCost = cost();
   let currentCost = originalCost;
 
-  // Only balance when every pair is either full or empty. Otherwise the swaps would be unsafe.
-  if (!seats.some((s, i) => !!s !== !!seats[i ^ 1]))
-    // Make up to 100 passes. Each pass takes the single best swap that lowers the cost.
-    for (let pass = 0; pass < 100; pass++) {
-      // The best swap found so far in this pass.
-      let best: [number, number] | undefined;
-      let bestCost = currentCost;
-      // Try every pair of seats in two different slots.
-      for (let i = 0; i < 16; i += 2)
-        for (let j = i + 2; j < 16; j += 2) {
-          for (const a of [i, i + 1])
-            for (const b of [j, j + 1]) {
-              // Only swap when both players are happy to move to the other slot.
-              if (
-                !seats[a]?.available.includes(j / 2) ||
-                !seats[b]?.available.includes(i / 2)
-              )
-                continue;
+  // Make up to 100 passes. Each pass takes the single best swap that lowers the cost.
+  for (let pass = 0; pass < 100; pass++) {
+    // The best swap found so far in this pass.
+    let best: [number, number] | undefined;
+    let bestCost = currentCost;
+    // Try every pair of taken seats in two different slots.
+    for (const [n, a] of taken.entries())
+      for (const b of taken.slice(n + 1)) {
+        if (at(a) === at(b)) continue;
+        // Only swap when both players are happy to move to the other slot.
+        if (
+          !seats[a]!.available.includes(at(b)) ||
+          !seats[b]!.available.includes(at(a))
+        )
+          continue;
 
-              // Try the swap, measure it, then undo it.
-              swap(a, b);
-              const candidate = cost();
-              swap(a, b);
-              if (candidate < bestCost - 0.000001) {
-                best = [a, b];
-                bestCost = candidate;
-              }
-            }
+        // Try the swap, measure it, then undo it.
+        swap(a, b);
+        const candidate = cost();
+        swap(a, b);
+        if (candidate < bestCost - 0.000001) {
+          best = [a, b];
+          bestCost = candidate;
         }
-      // Stop when no swap helps. Otherwise keep the best one.
-      if (!best) break;
-      swap(...best);
-      currentCost = bestCost;
-    }
+      }
+    // Stop when no swap helps. Otherwise keep the best one.
+    if (!best) break;
+    swap(...best);
+    currentCost = bestCost;
+  }
 
-  // Return the finished draw. It is complete only when all sixteen seats are filled.
+  // The real matches in the order they will be played, and the players who did not get a place.
+  const matches = fullMatches.map((i) => ({
+    slot: at(i),
+    a: seats[i]!,
+    b: seats[i + 1]!,
+  }));
+  const seated = new Set([
+    ...byes.map((e) => e.id),
+    ...matches.flatMap((m) => [m.a.id, m.b.id]),
+  ]);
   return {
     seats,
-    waiting,
+    matches,
+    byes,
+    waiting: ordered.filter((e) => !seated.has(e.id)),
     originalCost,
     currentCost,
-    complete: seats.every(Boolean),
+    // Complete only when every bye and every real match has its players.
+    complete:
+      byes.length === byesFor(format, format.places) &&
+      matches.length * 2 === needed,
   };
 }
 

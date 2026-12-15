@@ -25,7 +25,7 @@ const windowSchema = z.object({
 const entry = z.object({
   available: z.array(z.string()),
   preferred: z.string().nullable(),
-  friday: z.literal(true),
+  knockouts: z.literal(true),
   receivedAt: z.instanceof(Timestamp),
 });
 
@@ -72,7 +72,7 @@ export function Registration({ uid }: { uid: string }) {
         tx.set(ref, {
           available: [...slots].sort(),
           preferred: preferred || null,
-          friday,
+          knockouts: friday,
           receivedAt: serverTimestamp(),
         });
       });
@@ -90,7 +90,7 @@ export function Registration({ uid }: { uid: string }) {
     <section className="my-3">
       <h2>Practice registration</h2>
       <p className="text-sm text-neutral-300">
-        Separate demo event · Week of {c.monday} · R100 entry
+        Separate demo event · Week of {c.monday} · R{c.format.fee} entry
       </p>
       {claim.value ? (
         <div className="note mt-5" role="status">
@@ -109,22 +109,24 @@ export function Registration({ uid }: { uid: string }) {
               Select every slot you can attend
             </legend>
             <div className="grid grid-cols-2 gap-2">
-              {c.qualifiers.map((q) => (
-                <Label className="choice" key={q.id}>
-                  <Checkbox
-                    checked={slots.includes(q.id)}
-                    onCheckedChange={(value) => {
-                      setSlots(
-                        value === true
-                          ? [...slots, q.id]
-                          : slots.filter((s) => s !== q.id),
-                      );
-                      if (preferred === q.id) setPreferred("");
-                    }}
-                  />
-                  {q.id} · {fmt.format(q.kickoff)}
-                </Label>
-              ))}
+              {c.slots
+                .map((slot, i) => ({ id: "Q" + (i + 1), kickoff: slot.at }))
+                .map((q) => (
+                  <Label className="choice" key={q.id}>
+                    <Checkbox
+                      checked={slots.includes(q.id)}
+                      onCheckedChange={(value) => {
+                        setSlots(
+                          value === true
+                            ? [...slots, q.id]
+                            : slots.filter((s) => s !== q.id),
+                        );
+                        if (preferred === q.id) setPreferred("");
+                      }}
+                    />
+                    {q.id} · {fmt.format(q.kickoff)}
+                  </Label>
+                ))}
             </div>
           </fieldset>
           <Label className="grid gap-2 my-3">

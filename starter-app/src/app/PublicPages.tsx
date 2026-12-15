@@ -8,6 +8,13 @@ import { Bracket } from "../features/bracket/Bracket";
 import { TournamentPicker } from "../features/tournament/TournamentPicker";
 import { PublicView } from "../domain/week";
 import { Week } from "../domain/week";
+import {
+  dayName,
+  knockoutTimes,
+  minutesOf,
+  slots,
+  timeOf,
+} from "../domain/format";
 import { live } from "./firebase";
 import { session, publicBoard } from "./sessionContext";
 import { Live, WithMatches } from "./MatchWidgets";
@@ -95,6 +102,11 @@ export function BoardPage() {
 // The playing schedule. Shows the fixtures once they exist, or the planned nights and finals before then.
 export function SchedulePage() {
   const { scheduled, range, dates } = useContext(Week);
+  const { format } = useContext(publicBoard);
+  const first = format.rounds[0];
+  const nights = first.days ?? [first.date];
+  const later = new Set(format.rounds.slice(1).map((r) => r.date));
+  const times = knockoutTimes(format);
   return (
     <>
       <TournamentPicker />
@@ -112,28 +124,46 @@ export function SchedulePage() {
               <div className="settingsGrid">
                 <section className="settingPanel">
                   <h2>Qualifying nights</h2>
-                  {dates.slice(0, 4).map(({ day, date, month }, i) => (
-                    <div className="timeRow" key={day}>
-                      <div>
-                        <strong>
-                          {day}
-                          {scheduled ? " " + date + " " + month : ""}
-                        </strong>
-                        <small>
-                          Q{2 * i + 1} & Q{2 * i + 2}
-                        </small>
+                  {dates
+                    .slice(0, nights.length)
+                    .map(({ day, date, month }, i) => (
+                      <div className="timeRow" key={day}>
+                        <div>
+                          <strong>
+                            {day}
+                            {scheduled ? " " + date + " " + month : ""}
+                          </strong>
+                          <small>
+                            {slots(format).filter((s) => s.date === nights[i])
+                              .length * first.tables}{" "}
+                            matches
+                          </small>
+                        </div>
+                        {slots(format)
+                          .filter((s) => s.date === nights[i])
+                          .map((s) => s.time)
+                          .join(" · ")}
                       </div>
-                      17:00 · 18:30
-                    </div>
-                  ))}
+                    ))}
                 </section>
                 <section className="settingPanel">
-                  <h2>Friday finals</h2>
+                  <h2>
+                    {later.size === 1
+                      ? dayName([...later][0]) + " finals"
+                      : "Knockout rounds"}
+                  </h2>
                   {[
-                    ["Check-in", "17:00"],
-                    ["Quarter-finals", "17:30 · 18:10 · 18:50 · 19:30"],
-                    ["Semi-finals", "20:10 · 20:55"],
-                    ["Final", "21:40"],
+                    [
+                      "Check-in",
+                      timeOf(minutesOf(format.rounds[1].start) - 30),
+                    ],
+                    ...format.rounds.slice(1).map((r, i) => [
+                      r.name,
+                      times
+                        .filter((t) => t.round === i + 1)
+                        .map((t) => t.time)
+                        .join(" · "),
+                    ]),
                   ].map(([title, time]) => (
                     <div className="timeRow" key={title}>
                       <strong>{title}</strong>

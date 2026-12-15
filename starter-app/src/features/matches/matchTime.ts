@@ -1,6 +1,7 @@
 // Match time helpers: check-in windows, deadline text and a clock that updates at each deadline.
 import { useEffect, useState } from "react";
-import { arrivalWindow, calendar, regulation } from "../../domain/calendar";
+import { arrivalWindow, calendar } from "../../domain/calendar";
+import type { Format } from "../../domain/format";
 import { timed } from "../../app/firebase";
 
 // Date and time format for match deadlines, in South African time.
@@ -16,10 +17,21 @@ const format = new Intl.DateTimeFormat("en-GB", {
 // Turns a timestamp into a short South African date and time for the screen.
 export const deadline = (time: number) => format.format(time);
 
-// Works out whether a player can check in now, or can be marked absent, for one slot.
-export function arrivalStatus(monday: string, index: number, now: number) {
-  // The check-in window for this slot, and whether we are before or after it.
-  const { open, cutoff } = arrivalWindow(calendar(monday), index);
+// Works out whether a player can check in now, or can be marked absent, for one match.
+// A first-round match plays in the slot it was drawn into.
+export function arrivalStatus(
+  monday: string,
+  index: number,
+  now: number,
+  format?: Format,
+  match?: { slot?: number },
+) {
+  // The check-in window for this match, and whether we are before or after it.
+  const { open, cutoff } = arrivalWindow(
+    calendar(monday, format),
+    index,
+    match,
+  );
   const early = timed && now < open;
   const late = timed && now > cutoff;
 
@@ -38,7 +50,7 @@ export function arrivalStatus(monday: string, index: number, now: number) {
 // Schedule the next local UI change only. Firestore submission times decide
 // each action, including after a phone has slept through a deadline.
 // Returns the current time, updated at each match deadline (or every 250 ms when ticking).
-export function useMatchTime(monday: string, ticking = false) {
+export function useMatchTime(monday: string, ticking = false, format?: Format) {
   // The current time, kept fresh for the screen.
   const [now, setNow] = useState(Date.now);
 
@@ -47,12 +59,18 @@ export function useMatchTime(monday: string, ticking = false) {
     if (!monday || (!timed && !ticking)) return;
 
     // Every moment in the match day that changes what the screen should show.
-    const c = calendar(monday);
-    const boundaries = Array.from({ length: 15 }, (_, i) => {
-      const { open, cutoff } = arrivalWindow(c, i);
-      const { kickoff, slotLimit } = regulation(c, i, c.start);
-      return [open, cutoff + 1, kickoff, slotLimit];
-    }).flat();
+    // Each qualifier slot and each knockout match has a check-in window, a kickoff and a clock limit.
+    const c = calendar(monday, format);
+    const slotMs = c.format.rounds[0].minutes * 60000;
+    const boundaries = [
+      ...c.slots.map((s) => [
+        s.open,
+        s.arrival + 1,
+        s.at,
+        s.at + slotMs - 600000,
+      ]),
+      ...c.knockouts.map((k) => [k.open, k.arrival + 1, k.at, k.end - 600000]),
+    ].flat();
 
     // Timer id, so the next refresh can cancel the one before it.
     let timer: ReturnType<typeof setTimeout>;
@@ -84,7 +102,7 @@ export function useMatchTime(monday: string, ticking = false) {
       document.removeEventListener("visibilitychange", refresh);
       window.removeEventListener("pageshow", refresh);
     };
-  }, [monday, ticking]);
+  }, [monday, ticking, format]);
 
   return now;
 }

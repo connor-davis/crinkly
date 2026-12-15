@@ -280,7 +280,7 @@ for (const role of roles)
     for (const [index, [path]] of areas[role].entries()) {
       if (index) {
         if (index > 1) {
-          await page.getByRole("button", { name: "More" }).click();
+          await page.getByRole("button", { name: "More", exact: true }).click();
           await page
             .getByRole("dialog")
             .getByRole("link", { name: "Settings", exact: true })
@@ -303,7 +303,7 @@ for (const role of roles)
     await page.goto(role === "staff" ? "/app/organiser" : "/app/staff");
     await expect(page.getByRole("alert")).toContainText("different role");
     await expect(page.locator(".workspace")).toHaveCount(0);
-    await page.getByRole("button", { name: "More" }).click();
+    await page.getByRole("button", { name: "More", exact: true }).click();
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   });
@@ -679,7 +679,7 @@ test("offline registration keeps a new player draft without submitting or storin
     await name.fill("Draft player");
     await context.setOffline(true);
     await expect(page.getByText("Offline · Draft only")).toBeVisible();
-    await page.getByRole("checkbox", { name: /Q1 · Mon/ }).check();
+    await page.getByRole("checkbox", { name: /Mon 17:00/ }).check();
     await page
       .getByRole("checkbox", { name: /I can check in on Friday/ })
       .check();
@@ -1524,14 +1524,14 @@ test("prize projections follow the current pot and distinguish a full field exam
     await expect(panel.locator("b")).toHaveText(["R0", "R0"]);
     await summary.update({ pot: 1400 });
     await expect(panel.locator("figcaption")).toContainText("R1,400");
-    await expect(panel.locator("b")).toHaveText(["R1,000", "R400"]);
+    await expect(panel.locator("b")).toHaveText(["R980", "R420"]);
     await summary.update({ pot: 1300 });
-    await expect(panel.locator("b")).toHaveText(["R900", "R400"]);
+    await expect(panel.locator("b")).toHaveText(["R910", "R390"]);
     await summary.update({ monday: "2027-02-22" });
     await expect(panel.locator("figure")).toHaveCount(0);
     await ref.set({ published: true, matches: [] });
     await expect(panel.getByRole("heading")).toHaveText("Potential prizes");
-    await expect(panel.locator("b")).toHaveText(["R1,100", "R500"]);
+    await expect(panel.locator("b")).toHaveText(["R1,120", "R480"]);
     await expect(panel.locator("figcaption")).toContainText("R1,600");
   } finally {
     await ref.set(event.data()!);

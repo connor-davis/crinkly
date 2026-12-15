@@ -60,12 +60,11 @@
 .tree {
   padding-bottom: 8px;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  min-width: 634px;
+  grid-template-columns: repeat(var(--rounds), minmax(0, 1fr));
+  min-width: calc(var(--rounds) * 211px);
 }
 .all .tree {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  min-width: 880px;
+  min-width: calc(var(--rounds) * 220px);
 }
 
 /* Rounds and round titles: one column per round with its heading. */
@@ -309,11 +308,8 @@
   .tree,
   .all .tree {
     min-width: 0;
-    width: 300%;
+    width: calc(var(--rounds) * 100%);
     align-items: start;
-  }
-  .all .tree {
-    width: 400%;
   }
   .branch,
   .bracket .round :is(h2, h3) {

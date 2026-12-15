@@ -282,7 +282,7 @@ async function tournament(page: Page, browser: Browser) {
         await name.fill("Open place");
         await expect(entrant.getByText(/Choose a name of/)).toBeVisible();
         await name.fill("Morgan");
-        await entrant.getByRole("checkbox", { name: /Q1 · Mon/ }).click();
+        await entrant.getByRole("checkbox", { name: /Mon 17:00/ }).click();
         await entrant
           .getByRole("checkbox", { name: /I can check in on Friday/ })
           .click();
@@ -647,7 +647,7 @@ async function tournament(page: Page, browser: Browser) {
   }
 
   // Checks the champion and the private rating check, then reviews the verified balances.
-  await expect(desk.getByText(/Champion R1000/)).toBeVisible();
+  await expect(desk.getByText(/Champion R980/)).toBeVisible();
   await expect(page.getByText("Private rating check")).toBeVisible();
   await expect(button("Confirm reconciliation and finish")).toBeDisabled();
   await page.getByText("Review verified balances").click();
@@ -680,7 +680,7 @@ async function tournament(page: Page, browser: Browser) {
   try {
     await supporter.goto("http://127.0.0.1:5183/app/");
     await returning(supporter, entrantEmail);
-    await supporter.getByRole("button", { name: "More" }).click();
+    await supporter.getByRole("button", { name: "More", exact: true }).click();
     await supporter
       .getByRole("dialog")
       .getByRole("link", { name: "Leaderboard" })
@@ -749,7 +749,7 @@ async function exchange(page: Page, browser: Browser) {
         await tab.goto("http://127.0.0.1:5183/app/player/register");
       }
       await tab.getByLabel("Public player name").fill(name);
-      for (const slot of [/Q1 · Mon/, /Q3 · Tue/, /I can check in on Friday/])
+      for (const slot of [/Mon 17:00/, /Tue 17:00/, /I can check in on Friday/])
         await tab.getByRole("checkbox", { name: slot }).click();
       await tab.getByRole("button", { name: "Submit entry" }).click();
       await expect(tab.getByText(/Entry received. Waiting/)).toBeVisible();

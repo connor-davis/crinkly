@@ -2,16 +2,19 @@
 import { z } from "zod";
 import type { State } from "./competition";
 import { eventPrizes, receiptReference } from "./desk";
+import { roundOf, roundSize } from "./format";
 
 // A private, per-account projection. No participant list, contact details,
 // other players' references, internal approvals or private ratings.
-// The entry fee part of a statement. The amount is always 100.
+// The entry fee part of a statement: what the player paid, in whole rand.
 const fee = z.strictObject({
-  amount: z.literal(100),
+  amount: z.int().nonnegative(),
   reference: receiptReference,
   channel: z.enum(["Advance cash", "Match-day cash", "Entry credit"]),
   state: z.enum([
     "Received",
+    "Refund requested",
+    "Kept by bar",
     "Refund due",
     "Refunded",
     "Choice due",
@@ -20,9 +23,9 @@ const fee = z.strictObject({
   receivedAt: z.int().optional(),
 });
 
-// The prize part of a statement. It is a Champion or Runner-up prize.
+// The prize part of a statement: the place the player finished in, and the prize money.
 const award = z.strictObject({
-  place: z.enum(["Champion", "Runner-up"]),
+  place: z.enum(["Champion", "Runner-up", "Semi-finalist", "Quarter-finalist"]),
   amount: z.int().nonnegative(),
 });
 
@@ -55,7 +58,7 @@ export function personalRecords(s: State) {
     if (!entry || entry.sample) continue;
     records.set(payment.player, {
       fee: {
-        amount: 100,
+        amount: payment.amount,
         reference: payment.reference,
         state: payment.state,
         channel: payment.credit
@@ -78,25 +81,54 @@ export function personalRecords(s: State) {
     final.status === "Approved" &&
     final.outcome !== "Vacancy"
   ) {
-    // Work out how the pot is split between the champion and runner-up.
-    const split = eventPrizes(s.pot, final);
+    // Work out how the pot is split between the places.
+    const split = eventPrizes(s.pot, s.format.split, final);
+    // A prize goes to the real entrant of a side, and never to a sample entry. Places that pay nothing are skipped.
+    const given: {
+      player: string;
+      place: NonNullable<Statement["award"]>["place"];
+      amount: number;
+    }[] = [];
+    const award = (
+      m: (typeof s.fixtures)[number],
+      side: "a" | "b",
+      place: NonNullable<Statement["award"]>["place"],
+      amount: number,
+    ) => {
+      const entrant = s.entries.find(
+        (e) => e.name === m[side] && s.seats.includes(e.player),
+      );
+      if (!entrant || m.empty?.includes(side) || !amount) return;
+      given.push({ player: entrant.player, place, amount });
+    };
+
     // The winner is the side that advanced. If that is not set, the higher score wins.
     const winning = final.advance ?? (final.x > final.y ? "a" : "b");
-    for (const side of ["a", "b"] as const) {
-      // In a walkover only the winner gets a record.
-      if (side !== winning && final.outcome === "Walkover") continue;
-      // Find the real entrant for this side of the final.
-      const entrant = s.entries.find(
-        (e) => e.name === final[side] && s.seats.includes(e.player),
+    award(final, winning, "Champion", split.champion);
+    award(final, winning === "a" ? "b" : "a", "Runner-up", split.runnerUp);
+
+    // The losers of the semi-finals and the quarter-finals share their places.
+    const loser = (m: (typeof s.fixtures)[number]) =>
+      (m.advance ?? (m.x > m.y ? "a" : "b")) === "a" ? "b" : "a";
+    for (const m of s.fixtures) {
+      if (m.status !== "Approved" || m.outcome === "Vacancy") continue;
+      const size = roundSize(
+        s.format,
+        roundOf(s.format, s.fixtures.indexOf(m)),
       );
-      if (!entrant || entrant.sample) continue;
-      records.set(entrant.player, {
-        ...records.get(entrant.player),
-        award:
-          side === winning
-            ? { place: "Champion", amount: split.champion }
-            : { place: "Runner-up", amount: split.runnerUp },
-      });
+      if (size === 2) award(m, loser(m), "Semi-finalist", split.semi);
+      if (size === 4) award(m, loser(m), "Quarter-finalist", split.quarter);
+    }
+
+    // A place nobody reached, such as the runner-up of a final with an empty side, goes to the champion.
+    const total =
+      split.champion + split.runnerUp + 2 * split.semi + 4 * split.quarter;
+    const champion = given.find((g) => g.place === "Champion");
+    if (champion)
+      champion.amount += total - given.reduce((n, g) => n + g.amount, 0);
+    for (const { player, place, amount } of given) {
+      if (s.entries.find((e) => e.player === player)?.sample) continue;
+      records.set(player, { ...records.get(player), award: { place, amount } });
     }
   }
 

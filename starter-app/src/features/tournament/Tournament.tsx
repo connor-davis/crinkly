@@ -14,6 +14,8 @@ import { areas, type Match } from "../../app/model";
 import { type Role } from "../../app/demo";
 import { type Action, type Desk, clubActions } from "../../domain/desk";
 import { weekDates } from "../../domain/week";
+import { dayName, minutesOf, roundSize, timeOf } from "../../domain/format";
+import { formatOf } from "../operations/OpsShared";
 import { call } from "../../app/api";
 import { RejectedRequest } from "../../processor/requests";
 import { auth, timed, live, useRecord, usesWorker } from "../../app/firebase";
@@ -127,7 +129,7 @@ export function Tournament({
         : notice;
   // The shared desk state, and the tournament it belongs to.
   const d = desk;
-  const { tournament, tournaments } = useContext(publicBoard);
+  const { tournament, tournaments, format } = useContext(publicBoard);
 
   // The last request sent, so a retry can reuse the same request id.
   const pending = useRef<{ key: string; id: string } | null>(null);
@@ -221,7 +223,7 @@ export function Tournament({
         {users
           ? "Change access for other accounts. Your own role stays protected."
           : d?.monday
-            ? weekDates(d.monday).range + " · " + d.phase
+            ? weekDates(d.monday, d.format).range + " · " + d.phase
             : role === "organiser"
               ? "Set the dates for the next Crinkly Waterfall championship."
               : "Crinkly Waterfall · Pool Championship"}
@@ -250,7 +252,11 @@ export function Tournament({
           <p>
             {role === "staff"
               ? "The match desk opens when the organiser starts the next competition."
-              : "Choose your qualifier times here once registration opens. Friday check-in is at 17:00."}
+              : "Choose your qualifier times here once registration opens. " +
+                dayName(format.rounds[1].date) +
+                " check-in is at " +
+                timeOf(minutesOf(format.rounds[1].start) - 30) +
+                "."}
           </p>
           <Link className="textLink" to="/schedule">
             Playing schedule <ChevronRight size={16} />
@@ -309,7 +315,7 @@ export function Tournament({
                 ) ? (
                   <>
                     <h2>Published qualifiers</h2>
-                    {d.fixtures.slice(0, 8).map((m) => (
+                    {d.fixtures.slice(0, roundSize(formatOf(d), 0)).map((m) => (
                       <Bout key={m.id} m={m} />
                     ))}
                   </>
@@ -386,7 +392,9 @@ export function Tournament({
           {role === "organiser" &&
             path === "/organiser/tournament" &&
             d.phase === "Playing" &&
-            d.current >= 8 && <Attendance d={d} send={send} />}
+            d.current >= roundSize(formatOf(d), 0) && (
+              <Attendance d={d} send={send} />
+            )}
           {role === "organiser" && path === "/organiser/tournament" && (
             <TournamentList
               tournaments={tournaments ?? []}

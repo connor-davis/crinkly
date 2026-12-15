@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { roles } from "../app/demo";
 import { match, type Match } from "../app/model";
+import { format, prizes as splitPrizes, roundStart } from "./format";
 import { confirmedFinalAbsences, correctWarningAction } from "./noShowWarnings";
 
 // A player's display name. It must be 2 to 28 letters, spaces, dots, apostrophes or hyphens.
@@ -13,7 +14,7 @@ export const playerName = z
   .refine(
     (name) =>
       /\p{L}/u.test(name) &&
-      !["vacant", "open place", "constructor", "prototype"].includes(
+      !["vacant", "open place", "bye", "constructor", "prototype"].includes(
         name.toLowerCase(),
       ),
   );
@@ -31,8 +32,8 @@ export const clubActions = [
   "forget",
 ] as const;
 
-// A seat number from 0 to 15. There are sixteen seats in the draw.
-const seatNumber = z.int().min(0).max(15);
+// A seat number in the draw. A bracket has at most sixty-four seats.
+const seatNumber = z.int().min(0).max(63);
 
 // A short reason typed by an organiser. It must be 3 to 240 characters.
 const explanation = z.string().trim().min(3).max(240);
@@ -148,7 +149,7 @@ export const action = z.discriminatedUnion("kind", [
   // Match-day actions: attendance and the cash taken for a side.
   z.strictObject({
     kind: z.literal("attendance"),
-    fixture: z.int().min(0).max(11),
+    fixture: z.int().min(0).max(62),
     cashReceived: z.literal(true).optional(),
     side: z.enum(["a", "b"]),
     present: z.boolean(),
@@ -160,12 +161,21 @@ export const action = z.discriminatedUnion("kind", [
     kind: z.literal("decline"),
     qualifier: z
       .string()
-      .regex(/^Q[1-8]$/)
+      .regex(/^Q\d{1,2}$/)
       .nullable(),
   }),
 
-  // Refunds and cancellations.
+  // Refunds and cancellations. A refund a player asked for is approved or declined first.
   z.strictObject({ kind: z.literal("refund"), reference: receiptReference }),
+  z.strictObject({
+    kind: z.literal("approveRefund"),
+    reference: receiptReference,
+  }),
+  z.strictObject({
+    kind: z.literal("declineRefund"),
+    reference: receiptReference,
+  }),
+  z.strictObject({ kind: z.literal("cantMakeIt") }),
   z.strictObject({ kind: z.literal("cancel"), reason: explanation }),
 
   // Creating a tournament, and a player joining it with their name and preferred slots.
@@ -174,13 +184,15 @@ export const action = z.discriminatedUnion("kind", [
     name: tournamentName,
     monday: z.iso.date(),
     allowOverlap: z.boolean(),
+    // The format is optional. The worker checks it, and falls back to today's week.
+    format: z.unknown().optional(),
   }),
   z.strictObject({
     kind: z.literal("join"),
     name: playerName,
-    preferred: z.int().min(0).max(7).optional(),
-    slots: z.array(z.int().min(0).max(7)).min(1).max(8),
-    friday: z.literal(true),
+    preferred: z.int().min(0).max(63).optional(),
+    slots: z.array(z.int().min(0).max(63)).min(1).max(64),
+    knockouts: z.literal(true),
   }),
 
   // Steps that need only the kind. They have no other fields.
@@ -247,6 +259,10 @@ export const deskView = z.object({
   waiting: z.number(),
   confirmed: z.number(),
   pot: z.number(),
+  // What the bar has kept: the venue cut, and the fees of players who did not turn up. Organisers only.
+  bar: z.number().optional(),
+  // The tournament's format, which holds the fee, the day plan and the prize split.
+  format: format.optional(),
   fixtures: z.array(match),
   current: z.number(),
   attendance: z.record(z.string(), z.boolean()),
@@ -307,6 +323,8 @@ export const deskView = z.object({
         proposal: z.number(),
         left: seatNumber.optional(),
         right: seatNumber.optional(),
+        leftWhen: z.string().optional(),
+        rightWhen: z.string().optional(),
         from: z.string(),
         to: z.string(),
         state: z.string(),
@@ -364,6 +382,7 @@ export const deskView = z.object({
     )
     .optional(),
   seat: z.string().optional(),
+  seatWhen: z.string().optional(),
 });
 
 // The type of the desk data, worked out from deskView.
@@ -372,13 +391,17 @@ export type Desk = z.infer<typeof deskView>;
 // Checks whether an advance payment can be recorded for a seat.
 // The match must be scheduled and not on hold, and attendance must not be set yet.
 export function canRecordAdvance(d: Desk, seat: number) {
-  const m = d.fixtures[Math.floor(seat / 2)];
+  // The next match that seat plays, and which side of it the seat is on.
+  const m = d.fixtures.find(
+    (f) => f.status !== "Approved" && f.seats.includes(seat),
+  );
+  const side = m?.seats[0] === seat ? "a" : "b";
   return (
     (d.phase === "Confirmation" || d.phase === "Playing") &&
     m?.status === "Scheduled" &&
     !m.hold &&
-    !d.creditArrivals?.includes(m[seat % 2 ? "b" : "a"]) &&
-    d.attendance[m[seat % 2 ? "b" : "a"]] === undefined
+    !d.creditArrivals?.includes(m[side]) &&
+    d.attendance[m[side]] === undefined
   );
 }
 
@@ -388,7 +411,9 @@ export function canCorrectArrival(d: Desk, side: "a" | "b") {
   const m = d.fixtures[d.current];
   return (
     d.phase === "Playing" &&
-    d.current < 12 &&
+    !!d.format &&
+    d.current < roundStart(d.format, 2) &&
+    m?.id !== "Final" &&
     !!m &&
     !d.clock &&
     !m.x &&
@@ -425,24 +450,21 @@ export const ratingReport = z.object({
   ),
 });
 
-// Splits the cash pot between the champion and the runner-up.
-// The champion gets about 0.7% of the pot, in whole hundreds. The runner-up gets the rest.
-export function prizes(pot: number) {
-  // Refuse a pot that is not a whole, non-negative number.
-  if (!Number.isSafeInteger(pot) || pot < 0) throw Error("Invalid cash total");
-
-  // The champion's share can never be more than the whole pot.
-  const champion = Math.min(pot, Math.round((pot * 7) / 1000) * 100);
-  return { champion, runnerUp: pot - champion };
-}
+// The prize money for each place, from the pool and the split. See format.ts for the rounding.
+export const prizes = splitPrizes;
 
 // Works out the prizes for the event. A vacant final pays nothing.
-// A walkover pays the whole pot to the champion. Otherwise, use the normal split.
-export function eventPrizes(pot: number, final?: Match) {
-  // These special cases only apply to a finished, approved final.
-  if (final?.id === "Final" && final.status === "Approved") {
-    if (final.outcome === "Vacancy") return { champion: 0, runnerUp: 0 };
-    if (final.outcome === "Walkover") return { champion: pot, runnerUp: 0 };
-  }
-  return prizes(pot);
+// A walkover final still pays the split.
+export function eventPrizes(
+  pot: number,
+  split: readonly number[],
+  final?: Match,
+) {
+  if (
+    final?.id === "Final" &&
+    final.status === "Approved" &&
+    final.outcome === "Vacancy"
+  )
+    return { champion: 0, runnerUp: 0, semi: 0, quarter: 0 };
+  return prizes(pot, split);
 }

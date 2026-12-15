@@ -5,6 +5,8 @@ import { Button } from "../../components/ui/button";
 import { Disclosure } from "../../components/Disclosure";
 import { Bout } from "../bracket/Bracket";
 import { calendar } from "../../domain/calendar";
+import { roundSize } from "../../domain/format";
+import { formatOf } from "../operations/OpsShared";
 import { eventPrizes, type Desk } from "../../domain/desk";
 import { deadline } from "../matches/matchTime";
 import { timed } from "../../app/firebase";
@@ -30,7 +32,9 @@ export function Stage({
   practice: boolean;
 }) {
   const now = useEventTime(d);
-  const dates = d.monday ? calendar(d.monday) : undefined;
+  const format = formatOf(d);
+  const places = format.places;
+  const dates = d.monday ? calendar(d.monday, format) : undefined;
   const missedRelease = timed && !!dates && now >= dates.swapDeadline;
   const entriesOpen = timed && !!dates && now <= dates.close;
   const beforeRelease = timed && !!dates && now < dates.release;
@@ -61,7 +65,7 @@ export function Stage({
     // Final match, who won it, and the prize amounts.
     const m = d.fixtures.at(-1)!,
       w = m.advance ?? (m.x > m.y ? "a" : "b"),
-      p = eventPrizes(d.pot, m);
+      p = eventPrizes(d.pot, format.split, m);
 
     // Ways the event can end early or by walkover.
     const abandoned = m.outcome === "Vacancy";
@@ -119,16 +123,16 @@ export function Stage({
             </p>
           )}
           <p>
-            Players can sign in and select My entry. You need 16 players with
-            compatible availability to prepare the draw.
+            Players can sign in and select My entry. You need {places} players
+            with compatible availability to prepare the draw.
           </p>
           <Button
-            disabled={d.players < 16 || entriesOpen || missedRelease}
+            disabled={d.players < places || entriesOpen || missedRelease}
             onClick={() => send({ kind: "draw" })}
           >
             Close entries and prepare draw
           </Button>
-          {!timed && practice && d.players < 20 && (
+          {!timed && practice && d.players < places + 4 && (
             <Disclosure title="Test tools">
               <Button variant="outline" onClick={() => send({ kind: "fill" })}>
                 Fill with sample players
@@ -174,7 +178,7 @@ export function Stage({
             </Disclosure>
           )}
           <div className="slotGrid">
-            {d.fixtures.slice(0, 8).map((m) => (
+            {d.fixtures.slice(0, roundSize(format, 0)).map((m) => (
               <div className="seat" key={m.id}>
                 <small>
                   {m.id} · {m.day} {m.time}
@@ -196,7 +200,9 @@ export function Stage({
     case "Confirmation":
       return (
         <>
-          <h2>{d.confirmed} of 16 confirmed</h2>
+          <h2>
+            {d.confirmed} of {places} confirmed
+          </h2>
           <p>Each player confirms their own place in My entry.</p>
           {d.offers?.some((o) => o.declined) && (
             <p role="alert">
@@ -204,12 +210,15 @@ export function Stage({
               draw on hold for review.
             </p>
           )}
-          {timed && dates && now > dates.swapDeadline && d.confirmed < 16 && (
-            <p role="status">
-              The offer window has closed. Review the unfilled places before
-              proceeding.
-            </p>
-          )}
+          {timed &&
+            dates &&
+            now > dates.swapDeadline &&
+            d.confirmed < places && (
+              <p role="status">
+                The offer window has closed. Review the unfilled places before
+                proceeding.
+              </p>
+            )}
           {d.offers && (
             <div className="slotGrid">
               {d.offers.map((o) => (
@@ -243,7 +252,7 @@ export function Stage({
               </Button>
             )}
           <ReviewHolds d={d} />
-          {timed && dates && d.confirmed === 16 && !openIncidents(d) && (
+          {timed && dates && d.confirmed === places && !openIncidents(d) && (
             <p role="status">
               {beforeLock
                 ? "Final lock opens " + deadline(dates.lock) + " SAST."
@@ -251,7 +260,7 @@ export function Stage({
             </p>
           )}
           <Button
-            disabled={d.confirmed !== 16 || beforeLock || openIncidents(d)}
+            disabled={d.confirmed !== places || beforeLock || openIncidents(d)}
             onClick={() => send({ kind: "lock" })}
           >
             Lock draw and begin play

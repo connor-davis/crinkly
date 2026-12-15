@@ -13,7 +13,7 @@ import { personalRecords } from "../src/domain/statements";
 import { rebuild } from "../scripts/standings";
 import { action, type Action, prizes } from "../src/domain/desk";
 import { calendar, regulation } from "../src/domain/calendar";
-import { winsRequired } from "../src/app/model";
+import { defaultFormat, race } from "../src/domain/format";
 import type { Role } from "../src/app/demo";
 
 // A fixed Monday, used by every test.
@@ -58,7 +58,7 @@ function offers() {
         kind: "join",
         name: "Entrant " + String.fromCharCode(65 + i),
         slots: [0, 1, 2, 3, 4, 5, 6, 7],
-        friday: true,
+        knockouts: true,
       },
       "p" + i,
       "player",
@@ -196,7 +196,7 @@ const frame = { kind: "frame", side: "a", margin: 0, reason: null } as const;
 // Helper: play one whole match. Arrive, win every frame needed, then approve.
 function win(s: State) {
   s = arrive(s);
-  for (let i = 0; i < winsRequired(s.fixtures[s.current].id); i++)
+  for (let i = 0; i < race(s.format, s.fixtures[s.current].id); i++)
     s = op(s, frame);
   return op(s, { kind: "approve" });
 }
@@ -213,7 +213,7 @@ it("limits on-night cash and attendance to the fixture day through the inclusive
     cashReceived: true,
   } as const;
   const absent = { kind: "check", side: "a", present: false } as const;
-  const cutoff = c.qualifiers[0].arrival;
+  const cutoff = c.slots[0].arrival;
   for (const cmd of [cash, check]) {
     expect(() => at(cmd, c.start - 1)).toThrow(/arrival/);
     expect(at(cmd, c.start).pot).toBe(100);
@@ -229,7 +229,7 @@ it("limits on-night cash and attendance to the fixture day through the inclusive
 it("checks in a later qualifier with one R100 receipt without changing the match in play", () => {
   const playing = op(arrive(start()), frame);
   const { a, b } = playing.fixtures[1];
-  const at = c.qualifiers[1].arrival;
+  const at = c.slots[1].arrival;
   const pay = {
     kind: "attendance",
     fixture: 1,
@@ -259,6 +259,7 @@ it("checks in a later qualifier with one R100 receipt without changing the match
     player: playing.seats[2],
     reference: "CASH-2027-02-08-1-A",
     state: "Received",
+    amount: 100,
   });
   expect(() => attempt(checked, at)).toThrow("Attendance");
   const prepaid = op(checked, {
@@ -346,7 +347,7 @@ it("carries private ratings across weeks by account, including after a name chan
       current,
       {
         kind: "join",
-        friday: true,
+        knockouts: true,
         slots: [0, 1, 2, 3, 4, 5, 6, 7],
         name:
           uid === player
@@ -429,10 +430,11 @@ it("retains prepaid absences but cannot take new cash against a recorded no-show
     present: true,
   });
   const approved = op(checked, { kind: "approve" });
-  expect(approved.pot).toBe(200);
+  expect(approved.pot).toBe(100);
+  expect(approved.bar).toBe(100);
   expect(approved.payments?.[0]).toMatchObject({
     player: initial.seats[0],
-    state: "Received",
+    state: "Kept by bar",
   });
   expect(approved.fixtures[0]).toMatchObject({
     x: 0,
@@ -483,7 +485,7 @@ it("gives a repeated no-show no automatic priority, fee, rating or opponent hist
       kind: "join",
       name: "Returning player",
       slots: [0, 1, 2, 3, 4, 5, 6, 7],
-      friday: true,
+      knockouts: true,
     } as const;
     expect(() =>
       op(
@@ -522,7 +524,7 @@ it("applies the single Friday deadline to all quarter-finals and preserves later
     op(s, { kind: "attendance", fixture, side, present }, "staff", "staff", at);
 
   // One Friday cutoff applies to every quarter-final.
-  const cutoff = c.fridayArrival;
+  const cutoff = c.knockouts[0].arrival;
   expect(() =>
     op(
       s,
@@ -537,7 +539,7 @@ it("applies the single Friday deadline to all quarter-finals and preserves later
       "staff",
       cutoff,
     ),
-  ).toThrow("qualifier");
+  ).toThrow("Payment already recorded");
   expect(() => record(8, "a", false, cutoff)).toThrow("deadline");
   expect(() => record(11, "b", true, cutoff + 1)).toThrow("deadline");
 
@@ -570,7 +572,7 @@ it("permits only an organiser to resume a suspended lag with a complete five-min
   let s = start();
   while (s.current < 14) s = win(s);
   const run = (a: Action, at: number) => op(s, a, "owner", "organiser", at);
-  s = run({ kind: "break" }, c.friday[6]);
+  s = run({ kind: "break" }, c.knockouts[6].at);
   s = run({ kind: "timeout" }, s.clock!.end);
   s = run({ kind: "lag", winner: "unresolved" }, s.lagStarted! + 300000);
   expect(s.fixtures[14].hold).toBe("Suspended");
@@ -782,7 +784,7 @@ it("requires a vacancy review for two empty feeders and holds a suspended match"
 });
 
 it("starts at first break, leaves room for changeover and enforces the final shot and lag limits", () => {
-  const t = c.qualifiers[0].kickoff;
+  const t = c.slots[0].at;
   let s = start();
   for (const side of ["a", "b"] as const) {
     s = op(s, { kind: "cash", side });
@@ -816,7 +818,7 @@ it("starts at first break, leaves room for changeover and enforces the final sho
     [12, 35],
     [14, 50],
   ]) {
-    const kickoff = c.friday[index - 8];
+    const kickoff = c.knockouts[index - 8].at;
     expect(regulation(c, index, kickoff + 60000).deadline).toBe(
       kickoff + minutes * 60000,
     );
@@ -828,10 +830,10 @@ it("keeps clock decisions separate from normal and abnormal frames and validates
 
   // Each round needs a set number of frames to win.
   expect([
-    winsRequired("Q8"),
-    winsRequired("QF1"),
-    winsRequired("SF2"),
-    winsRequired("Final"),
+    race(defaultFormat("2027-02-08"), "Q8"),
+    race(defaultFormat("2027-02-08"), "QF1"),
+    race(defaultFormat("2027-02-08"), "SF2"),
+    race(defaultFormat("2027-02-08"), "Final"),
   ]).toEqual([2, 3, 3, 4]);
   s = op(s, frame);
   s = op(s, { ...frame, side: "b", margin: null, reason: "Official ruling" });
@@ -884,7 +886,7 @@ it("lets any staff account take early cash and leaves check-in separate", () => 
   expect(project(s, "player", s.seats[6]).advanceOptions).toBeUndefined();
   expect(() => op(s, request, s.seats[6], "player")).toThrow();
   expect(() =>
-    op(s, request, "staff", "staff", c.qualifiers[3].arrival + 1),
+    op(s, request, "staff", "staff", c.slots[3].arrival + 1),
   ).toThrow();
   const paid = op(s, request, "staff", "staff", c.release);
   expect(paid.attendance).toEqual({});
@@ -927,8 +929,8 @@ it("recognises only reconciled championship prizes for the two final accounts", 
       fee: expect.objectContaining({ channel: "Match-day cash", amount: 100 }),
       award:
         side === "a"
-          ? { place: "Champion", amount: 1100 }
-          : { place: "Runner-up", amount: 500 },
+          ? { place: "Champion", amount: 1120 }
+          : { place: "Runner-up", amount: 480 },
     });
   }
 });
@@ -1004,27 +1006,21 @@ it("rejects an emergency exchange once the earlier group starts and enforces tim
   let s = start();
   const [, , id] = s.seats;
   const a = { kind: "swap", seat: 5, reason: "Transport problem" } as const;
-  expect(() => op(s, a, id, "player", c.qualifiers[1].groupStart)).toThrow();
+  expect(() => op(s, a, id, "player", c.slots[1].groupStart)).toThrow();
   expect(
-    op(s, a, id, "player", c.qualifiers[1].groupStart - 1).proposals?.length,
+    op(s, a, id, "player", c.slots[1].groupStart - 1).proposals?.length,
   ).toBe(1);
   s = op(s, { kind: "cash", side: "a" });
   const check = { kind: "check", side: "a", present: true } as const;
   expect(() =>
-    op(s, check, "staff", "staff", c.qualifiers[0].arrival + 1),
+    op(s, check, "staff", "staff", c.slots[0].arrival + 1),
   ).toThrow();
   expect(() =>
-    op(
-      s,
-      { ...check, present: false },
-      "staff",
-      "staff",
-      c.qualifiers[0].arrival,
-    ),
+    op(s, { ...check, present: false }, "staff", "staff", c.slots[0].arrival),
   ).toThrow();
-  expect(
-    op(s, check, "staff", "staff", c.qualifiers[0].arrival).paid.length,
-  ).toBe(1);
+  expect(op(s, check, "staff", "staff", c.slots[0].arrival).paid.length).toBe(
+    1,
+  );
 });
 
 it("closes late slots when their earlier match begins and releases the other party", () => {
@@ -1122,6 +1118,7 @@ it("keeps on-night cash at the table even before attendance is saved", () => {
       player: sender,
       seat: 0,
       state: "Received",
+      amount: 100,
       reference: "CASH-" + s.monday + "-0-A",
     },
   ]);
@@ -1145,10 +1142,10 @@ it("refunds replacement and cancellation only once, blocks reconciliation on ope
   expect(s.pot).toBe(0);
   expect(s.payments![1].state).toBe("Refund due");
   for (const invalid of [-1, NaN, Infinity, 10.5])
-    expect(() => prizes(invalid)).toThrow();
-  expect([0, 500, 1500, 1600].map((p) => prizes(p).champion)).toEqual([
-    0, 400, 1100, 1100,
-  ]);
+    expect(() => prizes(invalid, [70, 30])).toThrow();
+  expect([0, 500, 1500, 1600].map((p) => prizes(p, [70, 30]).champion)).toEqual(
+    [0, 350, 1050, 1120],
+  );
   s = op(
     field(),
     { kind: "incident", reason: "Unverified check" },

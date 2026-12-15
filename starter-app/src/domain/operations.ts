@@ -3,7 +3,9 @@ import type { State } from "./competition";
 import { requireState as ensure } from "./validation";
 import { canRecordAdvance, type Action, type Desk } from "./desk";
 import type { Role } from "../app/demo";
-import { calendar, confirmationDeadline } from "./calendar";
+import { arrivalWindow, calendar, confirmationDeadline } from "./calendar";
+import { roundSize } from "./format";
+import { addDays, dayName, moment } from "./format";
 
 // One entry-fee payment. Its state moves through received, refund or credit choices.
 type Payment = {
@@ -11,13 +13,29 @@ type Payment = {
   player: string;
   reference: string;
   seat: number;
-  state: "Received" | "Refund due" | "Refunded" | "Choice due" | "Credited";
+  // What the player paid, in whole rand.
+  amount: number;
+  state:
+    | "Received"
+    | "Refund requested"
+    | "Refund due"
+    | "Refunded"
+    | "Choice due"
+    | "Credited"
+    | "Kept by bar";
   credit?: EntryCredit;
   settlement?: "No show" | "Choose" | "Refund" | "Credit";
 };
 
-// A credit from an earlier week. It can be used as the entry fee for a seat.
-type EntryCredit = { week: string; seat: number; player: string; name: string };
+// A credit from an earlier week. It holds what the player paid, and pays the fee of a later tournament
+// only if it is at least that fee.
+type EntryCredit = {
+  week: string;
+  seat: number;
+  player: string;
+  name: string;
+  amount: number;
+};
 
 // A request to swap two players' seats. It moves from offer, to approval, to a final outcome.
 type Swap = {
@@ -45,6 +63,8 @@ type Swap = {
 export type Records = {
   playerRevisions?: Record<string, number>;
   declines?: string[];
+  // Players who said they cannot make their first match after the draw was locked.
+  cantMakeIt?: string[];
   payments?: Payment[];
   credits?: EntryCredit[];
   proposals?: Swap[];
@@ -55,11 +75,36 @@ export type Records = {
   lagStarted?: number;
 };
 
-// The match number for a seat. Two seats share one match.
-export const slot = (seat: number) => Math.floor(seat / 2);
+// The index of the first match a seat plays, which is its qualifier. A bye is a match too.
+// A seat is stored on the matches it has reached, so the earliest one is the first round.
+export const firstMatch = (s: Pick<State, "fixtures">, seat: number) =>
+  s.fixtures.findIndex((m) => m.seats.includes(seat));
 
-// The qualifier name for a seat, such as "Q1".
-const fixture = (seat: number) => "Q" + (1 + slot(seat));
+// The match a seat plays next: the earliest one that is not over yet.
+export const liveMatch = (s: Pick<State, "fixtures">, seat: number) =>
+  s.fixtures.findIndex(
+    (m) => m.status !== "Approved" && m.seats.includes(seat),
+  );
+
+// The qualifier slot of a seat. A seat with a bye plays in no slot.
+const slotOf = (s: State, seat: number) =>
+  s.fixtures[firstMatch(s, seat)]?.slot;
+
+// The day and time a seat plays its first match, such as "Monday 17:00".
+export const whenOf = (s: State, seat: number) => {
+  const slot = slotOf(s, seat);
+  const at =
+    slot === undefined ? undefined : calendar(s.monday, s.format).slots[slot];
+  return at ? dayName(at.date) + " " + at.time : "";
+};
+
+// The qualifier id for a seat, such as "Q1".
+const fixture = (s: State, seat: number) => s.fixtures[firstMatch(s, seat)]?.id;
+
+// The money held for one payment: the fee less the venue cut, and the cut the bar keeps.
+const cutOf = (s: State, amount: number) =>
+  Math.round((amount * s.format.venueCut) / 100);
+const netOf = (s: State, amount: number) => amount - cutOf(s, amount);
 
 // Finds the entry for a player id.
 const player = (s: State, uid: string) =>
@@ -75,7 +120,8 @@ const awaiting = (r: Swap) =>
 // Puts a player in a seat, and links their paid entry to that seat.
 function assign(s: State, pos: number, id: string) {
   s.seats[pos] = id;
-  s.fixtures[slot(pos)][pos % 2 ? "b" : "a"] = player(s, id).name;
+  const m = s.fixtures[firstMatch(s, pos)];
+  m[m.seats[0] === pos ? "a" : "b"] = player(s, id).name;
   const paid = s.payments?.find(
     (p) => p.player === id && p.state === "Received",
   );
@@ -85,10 +131,12 @@ function assign(s: State, pos: number, id: string) {
 // All releases use the same priority-ordered queue and the replacement's own deadline.
 // Offers the seat to the first reserve who can play that slot. Returns false if no one fits.
 export function offerReserve(s: State, pos: number, at: number) {
-  const c = calendar(s.monday);
+  const c = calendar(s.monday, s.format);
+  // A reserve must have ticked the slot of the match. A bye has no slot, so any reserve will do.
+  const at_ = slotOf(s, pos);
   const next =
-    s.reserves?.findIndex((id) =>
-      player(s, id).available.includes(slot(pos)),
+    s.reserves?.findIndex(
+      (id) => at_ === undefined || player(s, id).available.includes(at_),
     ) ?? -1;
   if (next < 0 || !s.reserves || !s.deadlines) return false;
   const deadline = confirmationDeadline(c, at);
@@ -99,20 +147,21 @@ export function offerReserve(s: State, pos: number, at: number) {
   return true;
 }
 
-// The two matches on a night form one qualifying group. An actual start
+// The matches on a night form one qualifying group. An actual start
 // closes that group even when a schedule change or a rehearsal runs early.
 // True once the group that holds this seat has started.
 function started(s: State, pos: number) {
-  const first = Math.floor(pos / 4) * 2;
-  return (
-    s.current > first ||
-    (s.current === first && !!s.clock) ||
-    s.fixtures
-      .slice(first, first + 2)
-      .some(
-        (m) =>
-          m.status !== "Scheduled" || s.frames.some((f) => f.match === m.id),
-      )
+  const c = calendar(s.monday, s.format);
+  const date = c.slots[slotOf(s, pos)!].date;
+  return s.fixtures.some(
+    (m, i) =>
+      i < roundSize(s.format, 0) &&
+      m.slot !== undefined &&
+      c.slots[m.slot].date === date &&
+      (s.current > i ||
+        (s.current === i && !!s.clock) ||
+        m.status !== "Scheduled" ||
+        s.frames.some((f) => f.match === m.id)),
   );
 }
 
@@ -120,18 +169,21 @@ function started(s: State, pos: number) {
 // players must be confirmed, free to move, and have no cash or results on their match yet.
 function compatible(s: State, left: number, right: number) {
   return (
-    slot(left) !== slot(right) &&
+    firstMatch(s, left) !== firstMatch(s, right) &&
     [left, right].every((pos, i) => {
       const e = placed(s, pos);
-      const m = s.fixtures[slot(pos)];
+      const m = s.fixtures[firstMatch(s, pos)];
+      const other = slotOf(s, i ? left : right);
       return (
         e &&
+        m.slot !== undefined &&
+        other !== undefined &&
         !started(s, pos) &&
         !s.payments?.some(
           (p) => p.player === e.player && p.reference.startsWith("CASH-"),
         ) &&
         s.acknowledgements.includes(e.player) &&
-        e.available.includes(slot(i ? left : right)) &&
+        e.available.includes(other) &&
         m.status === "Scheduled" &&
         !m.hold &&
         s.attendance[m.a] === undefined &&
@@ -155,7 +207,7 @@ export function closeChangedExchanges(s: State) {
 
 // Checks that a swap is allowed at this time. Swaps must happen before each group starts.
 function canExchange(s: State, r: Swap, at: number | undefined) {
-  const c = calendar(s.monday);
+  const c = calendar(s.monday, s.format);
   // Use the given time, or the lock time while playing, or the release time before.
   const time = at ?? (s.phase === "Playing" ? c.lock : c.release);
 
@@ -175,16 +227,21 @@ function canExchange(s: State, r: Swap, at: number | undefined) {
 
   // Neither qualifying group can have started yet.
   ensure(
-    [r.left, r.right].every((pos) => time < c.qualifiers[slot(pos)].groupStart),
+    [r.left, r.right].every(
+      (pos) => time < c.slots[slotOf(s, pos)!].groupStart,
+    ),
     "A qualifying group has already started.",
   );
 }
+
+// A credit pays the fee only if it is at least the fee. A smaller one cannot be used.
+const usable = (s: State, credit: EntryCredit) => credit.amount >= s.format.fee;
 
 // Records cash paid at check-in. Credit references and players with a credit are refused.
 export function recordCash(s: State, seat: number, reference: string) {
   ensure(!reference.startsWith("CREDIT-"), "Use a cash receipt reference.");
   ensure(
-    !s.credits?.some((c) => c.player === s.seats[seat]),
+    !s.credits?.some((c) => c.player === s.seats[seat] && usable(s, c)),
     "This player has an entry credit. Apply it at qualifier check-in.",
   );
   recordPayment(s, seat, reference);
@@ -197,13 +254,13 @@ const creditReference = (credit: EntryCredit) =>
 // Uses a player's credit as the entry fee for their seat. The credit is then removed.
 export function redeemCredit(s: State, seat: number) {
   const credit = s.credits?.find((c) => c.player === s.seats[seat]);
-  if (!credit) return;
+  if (!credit || !usable(s, credit)) return;
   recordPayment(s, seat, creditReference(credit), credit);
   s.credits = s.credits!.filter((c) => c !== credit);
 }
 
 // Records a payment for a seat. The player must have confirmed, and must not be paid already.
-// Each payment adds 100 to the pot.
+// The fee less the venue cut goes into the pot, and the cut goes to the bar.
 function recordPayment(
   s: State,
   seat: number,
@@ -226,42 +283,74 @@ function recordPayment(
       ),
     "Payment already recorded. Check the ledger.",
   );
+  const amount = s.format.fee;
   (s.payments ??= []).push({
     player: who.player,
     seat,
     reference,
+    amount,
     state: "Received",
     ...(credit && { credit }),
   });
   s.paid.push(who.name);
-  s.pot += 100;
+  s.pot += netOf(s, amount);
+  s.bar += cutOf(s, amount);
 }
 
 // Takes a payment out of the pot and sets its new state, such as refund due.
+// The player gets the whole fee back, so the bar gives back its cut too.
 function removeFromPot(s: State, payment: Payment, state: Payment["state"]) {
   payment.state = state;
-  s.pot -= 100;
+  s.pot -= netOf(s, payment.amount);
+  s.bar -= cutOf(s, payment.amount);
   s.paid = s.paid.filter((n) => n !== player(s, payment.player).name);
 }
 
-// Marks a player's received payment as due for a refund, if they have one.
+// Keeps a payment for the bar: the net leaves the pot, and the cut is already with the bar.
+export function keepForBar(s: State, payment: Payment) {
+  payment.state = "Kept by bar";
+  s.pot -= netOf(s, payment.amount);
+  s.bar += netOf(s, payment.amount);
+  s.paid = s.paid.filter((n) => n !== player(s, payment.player).name);
+}
+
+// Marks a player's held payment as due for a refund, if they have one.
 function due(s: State, id: string) {
   const payment = s.payments?.find(
-    (p) => p.player === id && p.state === "Received",
+    (p) =>
+      p.player === id &&
+      (p.state === "Received" || p.state === "Refund requested"),
   );
   if (payment) removeFromPot(s, payment, "Refund due");
+}
+
+// A paid first-round player who did not turn up gives no notice, so the fee goes to the bar.
+// It runs when the walkover or vacancy is approved. Players who asked for a refund in time are skipped.
+export function forfeitNoShows(s: State, m: State["fixtures"][number]) {
+  for (const side of ["a", "b"] as const) {
+    if (
+      m.empty?.includes(side) ||
+      (m.outcome === "Walkover" && m.advance === side)
+    )
+      continue;
+    const entry = s.entries.find((e) => e.name === m[side]);
+    const payment = s.payments?.find(
+      (p) => p.player === entry?.player && p.state === "Received",
+    );
+    if (payment) keepForBar(s, payment);
+  }
 }
 
 // True if the player really took part in the match their payment was for.
 // Walkovers count only for the side that advanced. Rulings can also cancel it.
 function attendedEvent(s: State, payment: Payment) {
-  const m = s.fixtures[slot(payment.seat)];
+  const m = s.fixtures[firstMatch(s, payment.seat)];
   const name = player(s, payment.player).name;
   return (
     m?.status === "Approved" &&
     m.outcome !== "Vacancy" &&
     (m.outcome !== "Walkover" ||
-      m.advance === (payment.seat % 2 ? "b" : "a")) &&
+      m.advance === (m.seats[0] === payment.seat ? "a" : "b")) &&
     s.attendance[name] !== false &&
     !s.rulingAbsences?.some(
       ({ match, side }) =>
@@ -283,7 +372,12 @@ export function openAbandonmentSettlement(s: State) {
 
 // True if any payment still needs a refund or a choice from the player.
 export const unsettledPayments = (s: State) =>
-  s.payments?.some((p) => p.state === "Refund due" || p.state === "Choice due");
+  s.payments?.some(
+    (p) =>
+      p.state === "Refund requested" ||
+      p.state === "Refund due" ||
+      p.state === "Choice due",
+  );
 
 // The queue for the next places: reserves first, then credit holders.
 // Sample entries are left out.
@@ -319,7 +413,7 @@ export function operate(
 
   // Every change gets a new revision number.
   const revision = s.revision + 1;
-  const c = calendar(s.monday);
+  const c = calendar(s.monday, s.format);
   switch (a.kind) {
     // An advance payment for a confirmed player. Cash receipts are refused here.
     case "prepay":
@@ -327,7 +421,13 @@ export function operate(
         official &&
           canRecordAdvance(s, a.seat) &&
           !a.reference.startsWith("CASH-") &&
-          (at === undefined || at <= c.qualifiers[slot(a.seat)].arrival),
+          (at === undefined ||
+            at <=
+              arrivalWindow(
+                c,
+                liveMatch(s, a.seat),
+                s.fixtures[liveMatch(s, a.seat)],
+              ).cutoff),
         "Use a separate advance receipt for a confirmed player before their arrival deadline.",
       );
       recordCash(s, a.seat, a.reference);
@@ -358,6 +458,68 @@ export function operate(
         "Only outstanding refunds can be marked returned.",
       );
       p.state = "Refunded";
+      break;
+    }
+
+    // A refund a player asked for: the organiser approves it, so it becomes due,
+    // or declines it, so the fee goes to the bar.
+    case "approveRefund":
+    case "declineRefund": {
+      const p = s.payments?.find((p) => p.reference === a.reference);
+      ensure(
+        admin && p?.state === "Refund requested",
+        "There is no refund request with that reference.",
+      );
+      if (a.kind === "approveRefund") removeFromPot(s, p, "Refund due");
+      else keepForBar(s, p);
+      break;
+    }
+
+    // A player cannot make their first match. They may say so until the answer time on the day before.
+    case "cantMakeIt": {
+      const pos = s.seats.indexOf(uid);
+      const index = firstMatch(s, pos);
+      const m = s.fixtures[index];
+      ensure(
+        role === "player" &&
+          ["Confirmation", "Playing"].includes(s.phase) &&
+          pos >= 0 &&
+          m?.slot !== undefined &&
+          m.status === "Scheduled" &&
+          s.attendance[placed(s, pos).name] === undefined &&
+          !s.declines?.includes(uid) &&
+          !s.cantMakeIt?.includes(uid),
+        "You can only say you cannot make it before your first match.",
+      );
+      ensure(
+        at === undefined ||
+          at <= moment(addDays(c.slots[m.slot!].date, -1), s.format.answerBy),
+        "The time to say you cannot make it has passed. Contact the organiser.",
+      );
+      // An open swap with this player can no longer go ahead.
+      for (const r of s.proposals ?? [])
+        if (awaiting(r) && [r.first, r.second].includes(uid))
+          r.state = "Expired";
+
+      // Before the draw locks the place goes to the next reserve. After that the place stays
+      // empty, and the match is settled on the night.
+      if (s.phase === "Confirmation" && offerReserve(s, pos, at ?? c.release)) {
+        if (s.acknowledgements.includes(uid)) {
+          s.acknowledgements = s.acknowledgements.filter((id) => id !== uid);
+          s.confirmed--;
+        }
+        s.lapsed = [...(s.lapsed ?? []), uid];
+        s.declines = [...(s.declines ?? []), uid];
+      } else s.cantMakeIt = [...(s.cantMakeIt ?? []), uid];
+
+      // A player who paid in advance asks for the fee back. The organiser decides.
+      const payment = s.payments?.find(
+        (p) => p.player === uid && p.state === "Received",
+      );
+      if (payment) {
+        payment.state = "Refund requested";
+        s.paid = s.paid.filter((n) => n !== player(s, uid).name);
+      }
       break;
     }
 
@@ -396,6 +558,7 @@ export function operate(
           player: payment.player,
           seat: payment.seat,
           name: player(s, payment.player).name,
+          amount: payment.amount,
         });
       }
       break;
@@ -424,7 +587,7 @@ export function operate(
       } else {
         ensure(
           pos >= 0 &&
-            fixture(pos) === a.qualifier &&
+            fixture(s, pos) === a.qualifier &&
             s.deadlines &&
             (at === undefined || at <= s.deadlines[pos]),
           "Check the latest offer and deadline.",
@@ -619,9 +782,9 @@ export function operationsView(
     result.reservesList = (s.reserves ?? []).map((id) => player(s, id).name);
     result.ledger = (s.payments ?? []).map((p) => ({
       name: player(s, p.player).name,
-      qualifier: fixture(p.seat),
+      qualifier: fixture(s, p.seat),
       reference: p.reference,
-      amount: 100,
+      amount: p.amount,
       state: p.state,
       ...(p.credit && { source: "Credit" as const }),
     }));
@@ -634,7 +797,7 @@ export function operationsView(
   // Credit holders who are arriving. Staff only see this during the first eight matches.
   if (
     role !== "player" &&
-    (admin || (s.phase === "Playing" && s.current < 8))
+    (admin || (s.phase === "Playing" && s.current < roundSize(s.format, 0)))
   ) {
     const creditHolders = new Set(
       (s.credits ?? []).map((credit) => credit.player),
@@ -674,13 +837,13 @@ export function operationsView(
               {
                 seat: i,
                 label:
-                  fixture(i) +
+                  fixture(s, i) +
                   " · " +
                   placed(s, i).name +
                   " · " +
-                  s.fixtures[slot(i)].day +
+                  s.fixtures[firstMatch(s, i)].day +
                   " " +
-                  s.fixtures[slot(i)].time,
+                  s.fixtures[firstMatch(s, i)].time,
               },
             ]
           : [],
@@ -696,8 +859,10 @@ export function operationsView(
         proposal: r.proposal,
         left: r.left,
         right: r.right,
-        from: player(s, r.first).name + " · " + fixture(r.left),
-        to: player(s, r.second).name + " · " + fixture(r.right),
+        leftWhen: whenOf(s, r.left),
+        rightWhen: whenOf(s, r.right),
+        from: player(s, r.first).name + " · " + fixture(s, r.left),
+        to: player(s, r.second).name + " · " + fixture(s, r.right),
         incoming: r.second === uid,
         state: r.state,
         reason: r.reason,
@@ -729,6 +894,19 @@ export function verifyLedger(s: State) {
       ),
   );
 
+  // The pot and the bar must equal what the payments say. A payment waiting for a refund decision is still held.
+  const held = rows.filter(
+    (p) => p.state === "Received" || p.state === "Refund requested",
+  );
+  ensure(
+    s.pot === held.reduce((n, p) => n + netOf(s, p.amount), 0) &&
+      s.bar ===
+        held.reduce((n, p) => n + cutOf(s, p.amount), 0) +
+          rows
+            .filter((p) => p.state === "Kept by bar")
+            .reduce((n, p) => n + p.amount, 0),
+  );
+
   // Each player can hold at most one credit, and the credit must make sense for its week.
   const credits = s.credits ?? [];
   const abandoned = s.fixtures.at(-1)?.outcome === "Vacancy";
@@ -738,7 +916,7 @@ export function verifyLedger(s: State) {
       credit.week <= s.monday &&
         Number.isInteger(credit.seat) &&
         credit.seat >= 0 &&
-        credit.seat < 16,
+        credit.seat < 64,
     );
     if (credit.week === s.monday)
       ensure(

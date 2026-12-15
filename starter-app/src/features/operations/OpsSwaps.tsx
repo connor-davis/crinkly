@@ -6,25 +6,28 @@ import { Choice } from "../../components/Choice";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
-import { qualifiers } from "../../app/demo";
 import { timed } from "../../app/firebase";
 import { calendar } from "../../domain/calendar";
 import type { Desk } from "../../domain/desk";
-import { Panel, type Props, type Send } from "./OpsShared";
+import { roundSize } from "../../domain/format";
+import { formatOf, Panel, type Props, type Send } from "./OpsShared";
 
 // Works out whether swaps are closed or in emergency mode, using the deadlines for this competition.
 // Re-checks at each deadline or group start, and when the tab becomes visible again.
 export function useSwapWindow(d: Desk) {
   const [now, setNow] = useState(Date.now);
-  const dates = d.monday ? calendar(d.monday) : null;
+  const format = formatOf(d);
+  const dates = d.monday ? calendar(d.monday, format) : null;
+  // The first-round match a draw seat plays in. A bye has no slot.
+  const matchOf = (seat?: number) =>
+    d.fixtures
+      .slice(0, roundSize(format, 0))
+      .find((m) => seat !== undefined && m.seats.includes(seat));
 
   useEffect(() => {
     if (!timed || !d.monday) return;
-    const c = calendar(d.monday);
-    const times = [
-      c.swapDeadline + 1,
-      ...c.qualifiers.map((q) => q.groupStart),
-    ];
+    const c = calendar(d.monday, format);
+    const times = [c.swapDeadline + 1, ...c.slots.map((s) => s.groupStart)];
     let next: ReturnType<typeof setTimeout>;
     function refresh() {
       clearTimeout(next);
@@ -40,25 +43,26 @@ export function useSwapWindow(d: Desk) {
       clearTimeout(next);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [d.monday, timed]);
+  }, [d.monday, format, timed]);
 
   return {
     emergency:
       timed && dates ? now > dates.swapDeadline : d.phase === "Playing",
-    closed: (seat?: number) =>
-      !!(
+    closed: (seat?: number) => {
+      const slot = matchOf(seat)?.slot;
+      return !!(
         timed &&
         dates &&
-        seat !== undefined &&
-        now >= dates.qualifiers[Math.floor(seat / 2)].groupStart
-      ),
+        slot !== undefined &&
+        now >= dates.slots[slot].groupStart
+      );
+    },
+    // The day and time of the match a seat plays in.
+    when: (seat: number) => {
+      const m = matchOf(seat);
+      return m ? m.day + " " + m.time : "";
+    },
   };
-}
-
-// Turns a seat number into its qualifier day and time text.
-function slotTime(seat: number) {
-  const q = qualifiers[Math.floor(seat / 2)];
-  return q.day + " " + q.time;
 }
 
 // One swap request. Organisers approve or reject pending requests; players agree, decline or withdraw.
@@ -90,7 +94,8 @@ export function SwapItem({
       </strong>
       {r.left !== undefined && r.right !== undefined && (
         <p>
-          {slotTime(r.left)} ↔ {slotTime(r.right)} · SAST
+          {r.leftWhen || timing.when(r.left)} ↔{" "}
+          {r.rightWhen || timing.when(r.right)} · SAST
         </p>
       )}
       {pending && blocked && <p role="status">{blocked}</p>}
@@ -164,7 +169,8 @@ export function Swaps({ d, send }: Props) {
     [reason, explain] = useState("");
   const timing = useSwapWindow(d);
 
-  const ownSeat = d.seat ? (Number(d.seat.slice(1)) - 1) * 2 : undefined;
+  // Either seat of the player's own match will do to find its slot.
+  const ownSeat = d.fixtures.find((m) => m.id === d.seat)?.seats[0];
   const choices = (d.choices ?? []).filter(
     (e) => !timing.closed(ownSeat) && !timing.closed(e.seat),
   );
@@ -190,9 +196,10 @@ export function Swaps({ d, send }: Props) {
           Both players must agree to the exact exchange. An organiser checks
           availability and approves it. Keep your original time until approval.
         </p>
-        {d.seat && ownSeat !== undefined && (
+        {d.seat && (
           <strong>
-            Current place · {d.seat} · {slotTime(ownSeat)}
+            Current place · {d.seat} ·{" "}
+            {d.seatWhen ?? (ownSeat === undefined ? "" : timing.when(ownSeat))}
           </strong>
         )}
         {pending ? (

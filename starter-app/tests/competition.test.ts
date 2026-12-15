@@ -31,7 +31,7 @@ it("runs the entire rehearsal with independent cash, frame and approval checks",
 
   // A player joins with two slots and can play on Friday.
   act(
-    { kind: "join", name: "Test entrant", slots: [0, 1], friday: true },
+    { kind: "join", name: "Test entrant", slots: [0, 1], knockouts: true },
     "player",
   );
   // Fill the field and draw. Players must not see the fixtures yet.
@@ -150,7 +150,7 @@ it("enforces server windows, prior overflow and reoffers only to the earliest co
         player: "prior",
         sample: false,
         receivedAt: 1,
-        friday: true as const,
+        knockouts: true as const,
         available: [0],
       },
     ],
@@ -171,7 +171,13 @@ it("enforces server windows, prior overflow and reoffers only to the earliest co
 
   // Helper: a player joins with the given slots at the given time.
   const join = (id: string, slots: number[], at: number) =>
-    apply(s, id, "player", { kind: "join", name: id, slots, friday: true }, at);
+    apply(
+      s,
+      id,
+      "player",
+      { kind: "join", name: id, slots, knockouts: true },
+      at,
+    );
   // Only earlier reserves may join in the priority window.
   expect(() => join("other", [0], c.priorityOpen)).toThrow();
   s = join("prior", [0], c.priorityOpen);

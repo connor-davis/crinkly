@@ -25,12 +25,12 @@ service cloud.firestore {
       return dates.open == true && roleOf(request.auth.uid) == 'player' &&
         ((member.priorOverflow == true && request.time >= dates.priorityOpen && request.time <= dates.priorityClose) ||
          (request.time >= dates.publicOpen && request.time <= dates.close)) &&
-        data.keys().hasOnly(['available','preferred','friday','receivedAt']) &&
-        data.available is list && data.available.size() > 0 && data.available.size() <= 8 &&
+        data.keys().hasOnly(['available','preferred','knockouts','receivedAt']) &&
+        data.available is list && data.available.size() > 0 && data.available.size() <= 64 &&
         data.available.toSet().size() == data.available.size() &&
-        data.available.hasOnly(['Q1','Q2','Q3','Q4','Q5','Q6','Q7','Q8']) &&
+        data.available.hasOnly(dates.get('slots', [])) &&
         (data.preferred == null || data.preferred in data.available) &&
-        data.friday == true && data.receivedAt == request.time;
+        data.knockouts == true && data.receivedAt == request.time;
     }
     // The start of a tournament's Monday in South African time (UTC+2), found from its "YYYY-MM-DD" date.
     function mondayStart(monday) {
@@ -50,7 +50,8 @@ service cloud.firestore {
     match /registrationWindows/{event} {
       allow get: if resource.data.open == true || canProcess();
       allow create: if publishingFor(event) && validTid(event) && operation().action.kind == 'create' &&
-        request.resource.data.keys().hasOnly(['monday','open','priorityOpen','priorityClose','publicOpen','close']) &&
+        request.resource.data.keys().hasOnly(['monday','open','priorityOpen','priorityClose','publicOpen','close','slots']) &&
+        request.resource.data.slots is list && request.resource.data.slots.size() <= 64 &&
         request.resource.data.open == true && request.resource.data.monday == tournament().monday &&
         windowTimes(request.resource.data, tournament().monday);
       allow update: if publishingFor(event) && validTid(event) && resource.data.open == true &&
@@ -235,7 +236,7 @@ service cloud.firestore {
       return !(event.phase in ['Complete','Abandoned','Cancelled']) &&
         (action.kind != 'prepay' || (event.phase in ['Confirmation','Playing'] &&
           action.keys().hasOnly(['kind','seat','reference']) && action.seat is int &&
-          action.seat >= 0 && action.seat < 16 && action.reference is string &&
+          action.seat >= 0 && action.seat < event.format.places && action.reference is string &&
           action.reference.size() >= 3 && action.reference.size() <= 80 &&
           event.seats[action.seat] in event.acknowledgements)) &&
         (action.kind != 'approve' || (event.phase == 'Playing' && action.keys().hasOnly(['kind']) &&
@@ -262,7 +263,7 @@ service cloud.firestore {
           : (d.tournament is string && validTid(d.tournament) &&
              exists(/databases/$(database)/documents/tournaments/$(d.tournament)))) &&
         (d.role == 'organiser' ||
-        (d.role == 'player' && (d.action.kind in ['join','confirm','decline','withdraw','swap','respond','forgetRequest','forgetCancel'] ||
+        (d.role == 'player' && (d.action.kind in ['join','confirm','decline','withdraw','swap','respond','cantMakeIt','forgetRequest','forgetCancel'] ||
          validPlayerSettlement(d.tournament,d.action,d.week))) ||
         (d.role == 'staff' && staffAction(d.tournament,d.action) && d.action.kind in ['attendance','check','cash','prepay','incident','frame','break','timeout','lag','approve']));
     }
@@ -300,35 +301,19 @@ service cloud.firestore {
       return getAfter(/databases/$(database)/documents/noShowWarnings/$(key)).data;
     }
     function noShowTransition(prior, next, action) {
-      return prior.phase == 'Playing' && prior.current >= 0 && prior.current < 15 &&
+      return prior.phase == 'Playing' && prior.current >= 0 && prior.current < prior.format.bracket - 1 &&
         prior.monday == next.monday &&
         prior.fixtures[prior.current].id == next.fixtures[prior.current].id &&
         prior.fixtures[prior.current].status != 'Approved' &&
         next.fixtures[prior.current].status == 'Approved' &&
         ((action == 'approve' && next.fixtures[prior.current].get('outcome', '') == 'Walkover') ||
           (action == 'vacancy' && next.fixtures[prior.current].get('outcome', '') == 'Vacancy') ||
-          (action == 'finalReview' && prior.current == 14 &&
+          (action == 'finalReview' && prior.current == prior.format.bracket - 2 &&
             next.fixtures[prior.current].get('outcome', '') in ['Vacancy','Walkover']));
     }
-    function winnerSlot(fixture) {
-      return fixture.get('advance', fixture.x > fixture.y ? 'a' : 'b') == 'a' ? 0 : 1;
-    }
-    function quarterSeat(prior, feederSlot) {
-      let qualifier = [0,3,4,7,2,1,6,5][feederSlot];
-      return qualifier * 2 + winnerSlot(prior.fixtures[qualifier]);
-    }
-    function semiSeat(prior, quarter) {
-      return quarterSeat(prior, quarter * 2 + winnerSlot(prior.fixtures[8 + quarter]));
-    }
-    function finalSeat(prior, semi) {
-      return semiSeat(prior, semi * 2 + winnerSlot(prior.fixtures[12 + semi]));
-    }
+    // The draw seat of a side, stored on the fixture when the draw was released.
     function warningSeat(prior, side) {
-      let slot = side == 'a' ? 0 : 1;
-      return prior.current < 8 ? prior.current * 2 + slot :
-        prior.current < 12 ? quarterSeat(prior, (prior.current - 8) * 2 + slot) :
-        prior.current < 14 ? semiSeat(prior, (prior.current - 12) * 2 + slot) :
-        finalSeat(prior, slot);
+      return prior.fixtures[prior.current].seats[side == 'a' ? 0 : 1];
     }
     function absentSide(prior, next, action, side) {
       let fixture = prior.fixtures[prior.current];
@@ -339,7 +324,7 @@ service cloud.firestore {
           ? side in action.get('absent', [])
           : (prior.attendance.get(fixture[side], true) == false ||
               (action.kind == 'vacancy' && action.get('absent', false) == true &&
-                prior.current >= 8 && empty.size() == 1))) &&
+                prior.current >= prior.format.bracket / 2 && empty.size() == 1))) &&
         (result.outcome == 'Vacancy' || result.get('advance', '') != side);
     }
     function savedWarning(prior, next, action, side, keys, id) {
@@ -486,6 +471,14 @@ service cloud.firestore {
       allow create: if publishing() && !ownsTournament() && control().lastOperation == id && operation().week == '' &&
         request.resource.data.at == request.time && request.resource.data.revision == operation().revision;
     }
+    // The shape of a tournament format. The worker has already checked the day plan.
+    function validFormat(f) {
+      return f.bracket in [4,8,16,32,64] && f.places is int && f.places >= 4 && f.places <= f.bracket &&
+        f.places > f.bracket / 2 &&
+        f.rounds.size() == (f.bracket == 4 ? 2 : f.bracket == 8 ? 3 : f.bracket == 16 ? 4 : f.bracket == 32 ? 5 : 6) &&
+        f.fee is int && f.fee >= 0 && f.fee <= 2000 && f.venueCut is int && f.venueCut >= 0 && f.venueCut <= 50 &&
+        f.split is list && f.split.size() >= 1 && f.split.size() <= 5;
+    }
     // A tournament's private state. Only the processor reads it, and only the operation in progress writes it.
     match /tournaments/{tid} {
       allow get, list: if canProcess();
@@ -495,6 +488,9 @@ service cloud.firestore {
         request.resource.data.monday == operation().action.monday &&
         request.resource.data.name == operation().action.name &&
         request.resource.data.allowOverlap == operation().action.allowOverlap &&
+        validFormat(request.resource.data.format) &&
+        request.resource.data.get('bar', 0) == 0 &&
+        (!('format' in operation().action) || request.resource.data.format == operation().action.format) &&
         tid == request.resource.data.monday + '-' + tid.split('-')[3] &&
         control().lastOperation.matches(tid.split('-')[3] + '.*');
       allow update: if scrubbing() && sameState();
@@ -514,7 +510,7 @@ service cloud.firestore {
     }
     match /advanceReceipts/{key} {
       allow get: if organiser();
-      allow create: if publishing() && operation().action.kind == 'prepay' && request.resource.data.amount == 100 &&
+      allow create: if publishing() && operation().action.kind == 'prepay' && request.resource.data.amount == tournament().format.fee &&
         request.resource.data.operation == control().lastOperation && request.resource.data.at == request.time;
     }
     match /events/{event}/weeks/{week}/audit/{id} {
@@ -543,12 +539,13 @@ service cloud.firestore {
         request.resource.data.name == resource.data.name && request.resource.data.monday == resource.data.monday &&
         request.resource.data.matches.size() == resource.data.matches.size();
       allow create, update: if publishingFor(tid) && validTid(tid) &&
-        request.resource.data.keys().hasOnly(['published','matches','phase','monday','id','name']) &&
+        request.resource.data.keys().hasOnly(['published','matches','phase','monday','id','name','format']) &&
+        request.resource.data.get('format', tournament().format) == tournament().format &&
         request.resource.data.published == true && request.resource.data.phase == tournament().phase &&
         request.resource.data.id == tid && request.resource.data.name == tournament().name &&
         request.resource.data.monday == tournament().monday &&
         ((tournament().phase in ['Registration','Draw review','Cancelled'] && request.resource.data.matches == []) ||
-        (tournament().phase in ['Confirmation','Playing','Reconciliation','Complete','Abandoned'] && request.resource.data.matches == tournament().fixtures && request.resource.data.matches.size()==15));
+        (tournament().phase in ['Confirmation','Playing','Reconciliation','Complete','Abandoned'] && request.resource.data.matches == tournament().fixtures && request.resource.data.matches.size() == tournament().format.bracket - 1));
     }
     match /{path=**} { allow read, write: if false; }
   }

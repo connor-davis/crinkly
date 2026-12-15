@@ -28,7 +28,7 @@ import {
   publicBoard,
   checkPublication,
 } from "../src/processor/organiser";
-import { winsRequired } from "../src/app/model";
+import { race } from "../src/domain/format";
 import { type Action } from "../src/domain/desk";
 
 it("publishes assigned cash, automatic ratings and private final awards with a non-member worker", async () => {
@@ -158,7 +158,7 @@ it("publishes assigned cash, automatic ratings and private final awards with a n
           kind: "join",
           name: "Person " + String.fromCharCode(i + 65),
           slots: [Math.floor(i / 2)],
-          friday: true,
+          knockouts: true,
         },
         uid,
       ),
@@ -224,7 +224,7 @@ it("publishes assigned cash, automatic ratings and private final awards with a n
           advance({ kind: "check", side, present: true });
         }
       advance({ kind: "break" });
-      for (let f = 0; f < winsRequired(state.fixtures[i].id); f++)
+      for (let f = 0; f < race(state.format, state.fixtures[i].id); f++)
         advance({ kind: "frame", side: "a", margin: 2, reason: null });
       if (i < 14) advance({ kind: "approve" });
     }
@@ -268,8 +268,8 @@ it("publishes assigned cash, automatic ratings and private final awards with a n
       const report = (await read(user(uid), statement(uid)))![state.id];
       expect(report.award).toEqual(
         side === "a"
-          ? { amount: 1100, place: "Champion" }
-          : { amount: 500, place: "Runner-up" },
+          ? { amount: 1120, place: "Champion" }
+          : { amount: 480, place: "Runner-up" },
       );
       expect(report.fee.amount).toBe(100);
     }

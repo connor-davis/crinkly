@@ -15,16 +15,19 @@ import {
 } from "../src/domain/tournaments";
 import type { Action } from "../src/domain/desk";
 
+// A tournament that keeps its dates to itself.
+const slot = (monday: string) => ({ monday, allowOverlap: false });
+
 describe("tournament dates", () => {
   it("treats the same week and the next week as sharing dates", () => {
-    expect(sharesDates("2027-01-11", "2027-01-11")).toBe(true);
+    expect(sharesDates(slot("2027-01-11"), slot("2027-01-11"))).toBe(true);
 
     // Next week's priority registration opens before this week's finals end.
-    expect(sharesDates("2027-01-11", "2027-01-18")).toBe(true);
+    expect(sharesDates(slot("2027-01-11"), slot("2027-01-18"))).toBe(true);
   });
 
   it("treats tournaments two weeks apart as separate", () => {
-    expect(sharesDates("2027-01-11", "2027-01-25")).toBe(false);
+    expect(sharesDates(slot("2027-01-11"), slot("2027-01-25"))).toBe(false);
   });
 
   it("blocks a clash unless both tournaments allow sharing", () => {
@@ -142,7 +145,7 @@ describe("creating a tournament", () => {
             player: reserve,
             sample: false,
             receivedAt: 1,
-            friday: true as const,
+            knockouts: true as const,
             available: [0],
           },
         ],

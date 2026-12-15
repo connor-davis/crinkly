@@ -1,5 +1,4 @@
 // The competition rules: the saved state, every action (join, draw, check-in, play) and the checks behind each one.
-import { winsRequired } from "../app/model";
 import {
   type Action,
   type Desk,
@@ -8,8 +7,9 @@ import {
   canRecordAdvance,
   canCorrectArrival,
 } from "./desk";
-import { demoBoard, people, type Role } from "../app/demo";
-import { stages, type Match } from "../app/model";
+import { z } from "zod";
+import { people, type Role } from "../app/demo";
+import type { Match } from "../app/model";
 import {
   calendar,
   arrivalWindow,
@@ -19,6 +19,19 @@ import {
   eligibility,
   confirmationDeadline,
 } from "./calendar";
+import {
+  checkFormat,
+  dayName,
+  defaultFormat,
+  feedersOf,
+  ids,
+  nextOf,
+  race,
+  roundSize,
+  roundStart,
+  knockoutTimes,
+  type Format,
+} from "./format";
 import { allocate, type Entry } from "./draw";
 import { blocker, finished, tournamentId } from "./tournaments";
 
@@ -34,10 +47,13 @@ import {
   recordCash,
   redeemCredit,
   openAbandonmentSettlement,
+  forfeitNoShows,
+  firstMatch,
   unsettledPayments,
   followingPriority,
   verifyLedger,
   type Records,
+  whenOf,
 } from "./operations";
 import { rebuild, results } from "./standings";
 
@@ -51,6 +67,10 @@ export type State = Desk &
     // The tournament id, its name, and whether other tournaments may share its dates.
     id: string;
     name: string;
+    // How many places, what it costs and how it is played.
+    format: Format;
+    // What the bar has kept: the venue cut and the fees of players who gave no notice.
+    bar: number;
     allowOverlap: boolean;
     // The finished tournament this one took its priority places and credits from.
     carriedFrom?: string;
@@ -76,6 +96,9 @@ export function blank(): State {
     formatVersion: 2,
     id: "",
     name: "",
+    // A placeholder. The create action replaces it with the real format.
+    format: defaultFormat("2027-02-08"),
+    bar: 0,
     allowOverlap: false,
     revision: 0,
     monday: "",
@@ -100,42 +123,48 @@ export function blank(): State {
 export const winner = (m: Match) => m.advance ?? (m.x > m.y ? "a" : "b");
 
 // True when a match is decided: it has an advancing side, or one side has enough frames.
-export function ready(m: Match) {
-  return Boolean(m.advance) || Math.max(m.x, m.y) === winsRequired(m.id);
+export function ready(m: Match, f: Format) {
+  return Boolean(m.advance) || Math.max(m.x, m.y) === race(f, m.id);
 }
 
 // Moves an approved match's winner into the next round. The final ends the competition.
 function advance(s: State, m: Match) {
-  const stage = stages.findIndex((r) => r.ids.includes(m.id));
-  const position = stages[stage].ids.indexOf(m.id);
+  const next = nextOf(s.format, m.id);
+  const first = roundSize(s.format, 0);
+  const index = s.fixtures.indexOf(m);
 
   // A finished match no longer has a clock or a lag.
   delete s.clock;
   delete s.lagStarted;
   m.status = "Approved";
 
-  // Stage 3 is the final round, so the competition moves on to reconciliation.
-  if (stage === 3) {
+  // A paid first-round player who did not turn up gave no notice, so the fee goes to the bar.
+  if (index < first && (m.outcome === "Walkover" || m.outcome === "Vacancy"))
+    forfeitNoShows(s, m);
+
+  // With no next round this was the final, so the competition moves on to reconciliation.
+  if (!next) {
     s.phase = "Reconciliation";
     return;
   }
 
   // Find the next-round match that this winner goes into.
-  const target = s.fixtures.find(
-    (x) => x.id === stages[stage + 1].ids[Math.floor(position / 2)],
-  )!;
-  const side = position % 2 ? "b" : "a";
+  const target = s.fixtures.find((x) => x.id === next.id)!;
+  const side = next.side;
 
   // A vacancy leaves an empty place in the next round, not a player.
   if (m.outcome === "Vacancy") {
     target[side] = "Vacant";
+    target.seats[side === "a" ? 0 : 1] = -1;
     (target.empty ??= []).push(side);
-  } else target[side] = m[winner(m)];
+  } else {
+    target[side] = m[winner(m)];
+    target.seats[side === "a" ? 0 : 1] = m.seats[winner(m) === "a" ? 0 : 1];
+  }
 
   // Once both earlier matches are approved, a gap needs a decision or a bye review.
   if (target.empty?.length) {
-    const parent = stages[stage + 1].ids.indexOf(target.id) * 2;
-    const feeders = stages[stage].ids.slice(parent, parent + 2);
+    const feeders = feedersOf(s.format, target.id);
     if (
       feeders.every(
         (id) => s.fixtures.find((f) => f.id === id)?.status === "Approved",
@@ -149,11 +178,16 @@ function advance(s: State, m: Match) {
 
   // Move on to the next match. Exchanges that no longer fit are closed.
   s.current++;
-  if (stage === 0) closeChangedExchanges(s);
+  if (index < first) closeChangedExchanges(s);
 
   // The qualifiers are over, so the attendance list starts again for the later matches.
-  if (s.current === 8) s.attendance = {};
+  if (s.current === first) s.attendance = {};
 }
+
+// True when two stored matches hold the same values. Key order does not matter, because the database may reorder keys.
+const sameMatch = (a: Match, b: Match) =>
+  JSON.stringify(a, Object.keys(a).sort()) ===
+  JSON.stringify(b, Object.keys(b).sort());
 
 // Applies one action to the competition and returns the new state.
 // It throws a DecisionError when a rule stops the action.
@@ -173,7 +207,7 @@ export function apply(
 
   // Older saves (before format 2) get a legacy best-of-five flag on their early matches.
   if (!s.formatVersion) {
-    for (const m of s.fixtures.slice(0, 8)) {
+    for (const m of s.fixtures.slice(0, roundSize(s.format, 0))) {
       if (m.status === "Approved" && Math.max(m.x, m.y) === 3)
         m.legacyBestOf = 5;
     }
@@ -232,7 +266,21 @@ export function apply(
       new Date(a.monday + "T00:00Z").getUTCDay() === 1,
       "Choose a Monday to begin the competition week.",
     );
-    const c = calendar(a.monday);
+    // The format is optional. Without one the tournament runs today's week. A bad one is refused with the reason.
+    let format: Format;
+    try {
+      format = a.format
+        ? checkFormat(a.format, a.monday)
+        : defaultFormat(a.monday);
+    } catch (e) {
+      throw new DecisionError(
+        e instanceof z.ZodError
+          ? "The format is not valid: " +
+              e.issues.map((i) => i.path.join(".") + " " + i.message).join("; ")
+          : (e as Error).message,
+      );
+    }
+    const c = calendar(a.monday, format);
 
     // The new week must start before its registration window opens.
     requireState(
@@ -243,7 +291,7 @@ export function apply(
     // Refuse dates that clash with a tournament that has not finished,
     // unless both organisers agreed to share.
     const clash = blocker(
-      { monday: a.monday, allowOverlap: a.allowOverlap },
+      { monday: a.monday, allowOverlap: a.allowOverlap, format },
       others.filter((t) => !finished(t.phase)),
     );
     requireState(!clash, "Those dates clash with " + clash?.name + ".");
@@ -265,6 +313,7 @@ export function apply(
       ...blank(),
       id: tournamentId(a.monday, key),
       name: a.name,
+      format,
       allowOverlap: a.allowOverlap,
       monday: a.monday,
       phase: "Registration" as const,
@@ -276,7 +325,7 @@ export function apply(
 
   // Every other action needs a week that already exists.
   requireState(s.monday);
-  const c = calendar(s.monday);
+  const c = calendar(s.monday, s.format);
 
   // Only loopback rehearsals omit the server transaction time.
   const prior = new Set(s.prior ?? []);
@@ -330,12 +379,16 @@ export function apply(
       sample: boolean,
     ) {
       requireState(
-        !["vacant", "open place", "constructor", "prototype"].includes(
+        !["vacant", "open place", "bye", "constructor", "prototype"].includes(
           name.toLowerCase(),
         ),
         "Choose another public name.",
       );
       requireState(new Set(available).size === available.length);
+      requireState(
+        available.every((i) => i < c.slots.length),
+        "Choose times from the list.",
+      );
       requireState(
         !s.entries.some(
           (e) =>
@@ -361,7 +414,7 @@ export function apply(
           at ??
           (prior.has(player) ? c.priorityOpen : c.publicOpen) +
             s.entries.length,
-        friday: true,
+        knockouts: true,
         sample,
       });
       s.players++;
@@ -371,8 +424,9 @@ export function apply(
       requireState(role === "player" && s.players < 64);
       add(uid, a.name, a.slots, false);
     } else {
-      // Sample fill: only an organiser, and only up to 20 players. For rehearsals.
-      requireState(admin && people.length > 0 && s.players < 20);
+      // Sample fill: only an organiser, and only a few more than the places. For rehearsals.
+      const limit = s.format.places + 4;
+      requireState(admin && people.length > 0 && s.players < limit);
       for (const [i, n] of [
         ...people,
         "Rosa B.",
@@ -381,9 +435,14 @@ export function apply(
         "Tina R.",
         "Jude K.",
       ].entries()) {
-        if (s.players >= 20) break;
+        if (s.players >= limit) break;
         if (!s.entries.some((e) => e.name.toLowerCase() === n.toLowerCase()))
-          add("sample-" + i, n, [0, 1, 2, 3, 4, 5, 6, 7], true);
+          add(
+            "sample-" + i,
+            n,
+            c.slots.map((_, slot) => slot),
+            true,
+          );
       }
     }
   } else if (a.kind === "draw" || a.kind === "release") {
@@ -413,12 +472,19 @@ export function apply(
       meetings,
     );
 
-    // A draw needs all sixteen seats filled.
+    // A draw needs every bye and every real match filled.
     requireState(
       allocation.complete,
-      "A complete draw requires 16 compatible entries.",
+      "A complete draw requires " + s.format.places + " compatible entries.",
     );
-    const seats = allocation.seats.map((e) => e!.player);
+
+    // The players in draw order: the byes first, then each real match in the order it is played.
+    const byes = allocation.byes.length;
+    const seated = [
+      ...allocation.byes,
+      ...allocation.matches.flatMap((m) => [m.a, m.b]),
+    ];
+    const seats = seated.map((e) => e.player);
 
     // Entries that qualified for priority registration.
     const priorityEntries = s.entries.filter(
@@ -431,22 +497,26 @@ export function apply(
       priority: priorityEntries.length,
       admittedPriority: priorityEntries.filter((e) => seats.includes(e.player))
         .length,
-      preferred: allocation.seats.filter((e) => e?.preferred !== undefined)
-        .length,
-      matched: allocation.seats.filter(
-        (e, i) => e?.preferred === Math.floor(i / 2),
-      ).length,
+      preferred: seated.filter((e) => e.preferred !== undefined).length,
+      matched: allocation.matches.reduce(
+        (n, m) =>
+          n +
+          Number(m.a.preferred === m.slot) +
+          Number(m.b.preferred === m.slot),
+        0,
+      ),
       originalCost: allocation.originalCost,
       currentCost: allocation.currentCost,
     };
 
-    // The draw must fill sixteen seats, keep each player in an allowed slot,
+    // The draw must seat every place, keep each player in an allowed slot,
     // and not be worse after balancing.
     requireState(
-      checks.seats === 16 &&
+      checks.seats === s.format.places &&
         checks.currentCost <= checks.originalCost &&
-        allocation.seats.every((e, i) =>
-          e?.available.includes(Math.floor(i / 2)),
+        allocation.matches.every(
+          (m) =>
+            m.a.available.includes(m.slot) && m.b.available.includes(m.slot),
         ),
       "Review the draw constraints.",
     );
@@ -464,7 +534,7 @@ export function apply(
     if (a.kind === "release")
       requireState(
         seats.every((id, i) => s.seats[i] === id) &&
-          s.seats.length === 16 &&
+          s.seats.length === s.format.places &&
           s.reserves?.length === allocation.waiting.length &&
           allocation.waiting.every((e, i) => e.player === s.reserves![i]),
         "The draw changed. Review the allocation before publishing.",
@@ -479,20 +549,61 @@ export function apply(
     const label = (i: number) =>
       s.entries.find((e) => e.player === s.seats[i])!.name;
 
-    // Build the match board. Early matches use player names, later ones use "winner" labels.
-    const draft: Match[] = demoBoard.matches.map(({ id, day, time }, i) => {
-      const stage = stages.findIndex((r) => r.ids.includes(id));
-      const index = stages[stage].ids.indexOf(id) * 2;
-      const slot = (k: number) =>
-        stage ? stages[stage - 1].ids[index + k] + " winner" : label(i * 2 + k);
+    // Build the match board. First-round matches use player names, later ones use "winner" labels.
+    // A bye is a match already won by the player who has it.
+    const all = ids(s.format);
+    const first = roundSize(s.format, 0);
+    const later = knockoutTimes(s.format);
+    const draft: Match[] = all.map((id, i) => {
+      if (i < first) {
+        if (i < byes)
+          return {
+            id,
+            day: dayName(c.slots[0].date),
+            time: "Bye",
+            a: label(i),
+            b: "Bye",
+            x: 0,
+            y: 0,
+            seats: [i, -1],
+            empty: ["b"],
+            outcome: "Bye",
+            advance: "a",
+            status: "Approved",
+          };
+        const j = i - byes;
+        const slot = allocation.matches[j].slot;
+        return {
+          id,
+          day: dayName(c.slots[slot].date),
+          time: c.slots[slot].time,
+          a: label(byes + 2 * j),
+          b: label(byes + 2 * j + 1),
+          x: 0,
+          y: 0,
+          seats: [byes + 2 * j, byes + 2 * j + 1],
+          slot,
+          status: "Scheduled",
+        };
+      }
+
+      // A later match takes the winner of each earlier match. A bye has already won.
+      const sides = feedersOf(s.format, id).map((feeder) => {
+        const at = all.indexOf(feeder);
+        return at < byes
+          ? { name: label(at), seat: at }
+          : { name: feeder + " winner", seat: -1 };
+      });
+      const when = later[i - first];
       return {
         id,
-        day,
-        time,
-        a: slot(0),
-        b: slot(1),
+        day: dayName(when.date),
+        time: when.time,
+        a: sides[0].name,
+        b: sides[1].name,
         x: 0,
         y: 0,
+        seats: [sides[0].seat, sides[1].seat],
         status: "Scheduled",
       };
     });
@@ -502,18 +613,16 @@ export function apply(
       s.drawChecks = checks;
       s.phase = "Draw review";
       s.fixtures = draft;
+      // The byes are already won, so play starts at the first real match.
+      s.current = byes;
       return s;
     }
 
     // On release, the stored board must match the reviewed draw exactly.
     requireState(
-      draft.length === s.fixtures.length &&
-        draft.every(
-          (m, i) =>
-            Object.entries(m).every(
-              ([k, v]) => s.fixtures[i]?.[k as keyof Match] === v,
-            ) && Object.keys(m).length === Object.keys(s.fixtures[i]).length,
-        ),
+      s.current === byes &&
+        draft.length === s.fixtures.length &&
+        draft.every((m, i) => sameMatch(m, s.fixtures[i])),
       "The stored pairings differ from the reviewed draw.",
     );
 
@@ -587,7 +696,9 @@ export function apply(
 
     // Lock: all sixteen players must be confirmed. Open swap offers expire and play begins.
   } else if (a.kind === "lock") {
-    requireState(admin && s.phase === "Confirmation" && s.confirmed === 16);
+    requireState(
+      admin && s.phase === "Confirmation" && s.confirmed === s.format.places,
+    );
 
     // No incident may still be open at lock time.
     requireState(
@@ -619,8 +730,10 @@ export function apply(
     const pos = a.kind === "attendance" ? a.fixture : s.current;
     const m = s.fixtures[pos];
 
-    // The first eight matches are the qualifiers.
-    const qualifier = pos < 8;
+    // The first round is the qualifiers. Only they and the round after them have a roll call.
+    const first = roundSize(s.format, 0);
+    const qualifier = pos < first;
+    const rollCall = pos < roundStart(s.format, 2) && m?.id !== "Final";
 
     // These three actions need a written reason.
     if (a.kind === "finalReview" || a.kind === "vacancy" || a.kind === "bye")
@@ -645,7 +758,7 @@ export function apply(
       requireState(
         m.empty?.length === 2 ||
           at === undefined ||
-          at >= regulation(c, pos, at).kickoff,
+          at >= regulation(c, pos, at, m).kickoff,
         "Review any finalist absence at the scheduled final time.",
       );
 
@@ -706,8 +819,9 @@ export function apply(
               (m.hold === "Decision required" || m.hold === "Bye review") &&
               (s.attendance[m[remaining]] === false ||
                 (a.absent &&
-                  pos >= 8 &&
-                  (at === undefined || at >= regulation(c, pos, at).kickoff)))),
+                  pos >= first &&
+                  (at === undefined ||
+                    at >= regulation(c, pos, at, m).kickoff)))),
           "Verify that neither place has a present player before confirming the vacancy.",
         );
         if (remaining && a.absent)
@@ -757,10 +871,10 @@ export function apply(
       a.kind === "cash"
     ) {
       requireState(
-        pos < 12 &&
+        rollCall &&
           (qualifier
-            ? s.current < 8 && pos >= s.current
-            : s.current >= 8 && pos >= s.current),
+            ? s.current < first && pos >= s.current
+            : s.current >= first && pos >= s.current),
       );
       const name = m[a.side];
       requireState(
@@ -774,7 +888,7 @@ export function apply(
       // Cash is taken at check-in. The arrival must fall inside the window for this match.
       const takingCash =
         a.kind === "cash" || (a.kind === "attendance" && a.cashReceived);
-      const { open, cutoff } = arrivalWindow(c, pos);
+      const { open, cutoff } = arrivalWindow(c, pos, m);
       if (at !== undefined) {
         const arriving = a.kind === "cash" || a.present;
         requireState(
@@ -783,15 +897,16 @@ export function apply(
         );
       }
 
-      // Only a present qualifier can pay cash. The receipt reference is made from the match and side.
+      // Only a present player can pay cash. A player who has paid already cannot pay twice.
+      // The receipt reference is made from the match and side.
       if (takingCash) {
         requireState(
-          qualifier && (a.kind === "cash" || a.present),
-          "Only a present qualifier can pay at check-in.",
+          a.kind === "cash" || a.present,
+          "Only a present player can pay at check-in.",
         );
         recordCash(
           s,
-          pos * 2 + (a.side === "b" ? 1 : 0),
+          m.seats[a.side === "b" ? 1 : 0],
           "CASH-" + s.monday + "-" + pos + "-" + a.side.toUpperCase(),
         );
       }
@@ -799,11 +914,11 @@ export function apply(
       // For check-in or attendance, record the player as present or absent.
       if (a.kind !== "cash") {
         // A present qualifier with an entry credit uses it instead of paying cash.
-        if (qualifier && a.present && !s.paid.includes(name))
-          redeemCredit(s, pos * 2 + (a.side === "b" ? 1 : 0));
+        if (a.present && !s.paid.includes(name))
+          redeemCredit(s, m.seats[a.side === "b" ? 1 : 0]);
         requireState(
           !a.present || s.paid.includes(name),
-          "Record the R100 cash fee before play.",
+          "Record the R" + s.format.fee + " cash fee before play.",
         );
         s.attendance[name] = a.present;
         if (m.empty?.length && !a.present) m.hold = "Decision required";
@@ -846,7 +961,7 @@ export function apply(
       );
       requireState(
         m.status === "Provisional" &&
-          ready(m) &&
+          ready(m, s.format) &&
           !m.hold &&
           !s.incidents?.some((i) => !i.decision),
         "Resolve any outstanding issues before approval.",
@@ -857,7 +972,7 @@ export function apply(
     } else {
       // Both players must be checked in and paid before play starts.
       requireState(
-        !ready(m) &&
+        !ready(m, s.format) &&
           s.attendance[m.a] &&
           s.attendance[m.b] &&
           s.paid.includes(m.a) &&
@@ -867,7 +982,7 @@ export function apply(
 
       // The time the action was sent, and the match's scheduled timing.
       const start = submittedAt ?? 0;
-      const timing = regulation(c, pos, start);
+      const timing = regulation(c, pos, start, m);
       if (at !== undefined)
         requireState(
           at >= timing.kickoff,
@@ -930,7 +1045,7 @@ export function apply(
           (at !== undefined &&
             (at < s.lagStarted ||
               at > s.lagStarted + lagDuration ||
-              (at + 7200000) % 86400000 > 1360 * 60000))
+              (at + 7200000) % 86400000 > c.stop * 60000))
         )
           m.hold = "Suspended";
         else {
@@ -944,7 +1059,7 @@ export function apply(
         requireState(
           admin &&
             m.hold === "Suspended" &&
-            (at === undefined || canResumeLag(at)),
+            (at === undefined || canResumeLag(c, at)),
         );
         m.hold = "Lag in progress";
         s.lagStarted = start;
@@ -995,12 +1110,14 @@ export function apply(
 // Checks the whole state for consistency. Money, seats, confirmations and results must all agree.
 // It throws if anything is off, so a broken state is never shown.
 export function verify(s: State) {
-  // The prizes must add up exactly to the pot.
-  const { champion, runnerUp } = eventPrizes(s.pot, s.fixtures.at(-1));
+  // The prizes must add up exactly to the pot, or to nothing when the final is vacant.
+  const prize = eventPrizes(s.pot, s.format.split, s.fixtures.at(-1));
+  const total =
+    prize.champion + prize.runnerUp + prize.semi * 2 + prize.quarter * 4;
   requireState(
     new Set(s.paid).size === s.paid.length &&
-      s.paid.length * 100 === s.pot &&
-      champion + runnerUp === s.pot,
+      (total === s.pot ||
+        (total === 0 && s.fixtures.at(-1)?.outcome === "Vacancy")),
   );
 
   // Seats and confirmations must line up with each other.
@@ -1032,7 +1149,8 @@ export function verify(s: State) {
       s.deadlines.length === s.seats.length &&
         s.deadlines.every(
           (t) =>
-            Number.isSafeInteger(t) && t <= calendar(s.monday).swapDeadline,
+            Number.isSafeInteger(t) &&
+            t <= calendar(s.monday, s.format).swapDeadline,
         ),
     );
 
@@ -1040,15 +1158,18 @@ export function verify(s: State) {
   verifyLedger(s);
   results(s);
 
-  // A full draw must have sixteen seats, each in a slot the player offered.
+  // A full draw must seat every place, and each player in a real match must be in a slot they offered.
   if (s.seats.length)
     requireState(
-      s.seats.length === 16 &&
-        s.seats.every((id, i) =>
-          s.entries.some(
-            (e) => e.player === id && e.available.includes(Math.floor(i / 2)),
-          ),
-        ),
+      s.seats.length === s.format.places &&
+        s.seats.every((id, i) => {
+          const slot = s.fixtures[firstMatch(s, i)]?.slot;
+          return s.entries.some(
+            (e) =>
+              e.player === id &&
+              (slot === undefined || e.available.includes(slot)),
+          );
+        }),
     );
 }
 
@@ -1072,6 +1193,8 @@ export function project(s: State, role: Role, uid: string): Desk {
     waiting: s.waiting,
     confirmed: s.confirmed,
     pot: role === "player" ? 0 : s.pot,
+    ...(role === "organiser" ? { bar: s.bar } : {}),
+    format: s.format,
     current: s.current,
     attendance: s.attendance,
     paid: s.paid,
@@ -1091,7 +1214,7 @@ export function project(s: State, role: Role, uid: string): Desk {
         activity,
         offers: seats.map((player, i) => ({
           name: entries.find((e) => e.player === player)!.name,
-          qualifier: "Q" + (1 + Math.floor(i / 2)),
+          qualifier: s.fixtures[firstMatch(s, i)].id,
           confirmed: acknowledgements.includes(player),
           deadline: deadlines[i],
           declined: s.declines?.includes(player) ?? false,
@@ -1102,11 +1225,18 @@ export function project(s: State, role: Role, uid: string): Desk {
   if (role === "staff") {
     // Friday check-in is a new roll call. Qualifier staff must not receive
     // a returning player's Friday attendance, even if they covered that qualifier.
-    const friday = s.current >= 8;
+    const first = roundSize(s.format, 0);
+    const friday = s.current >= first;
     const arrivals = new Set(
       s.phase === "Playing"
         ? s.fixtures.flatMap((m, i) =>
-            (friday ? i >= 8 && i < 12 : i < 8) ? [m.a, m.b] : [],
+            (
+              friday
+                ? i >= first && i < roundStart(s.format, 2) && m.id !== "Final"
+                : i < first
+            )
+              ? [m.a, m.b]
+              : [],
           )
         : [],
     );
@@ -1155,7 +1285,7 @@ export function project(s: State, role: Role, uid: string): Desk {
     index >= 0 &&
     !s.declines?.includes(uid) &&
     !["Registration", "Draw review", "Cancelled"].includes(s.phase)
-      ? "Q" + (1 + Math.floor(index / 2))
+      ? s.fixtures[firstMatch(s, index)].id
       : "";
   return {
     ...d,
@@ -1164,9 +1294,11 @@ export function project(s: State, role: Role, uid: string): Desk {
     fixtures: [],
     entry: entries.find((e) => e.player === uid)?.name ?? "",
     seat,
+    ...(seat ? { seatWhen: whenOf(s, index) } : {}),
     priority: prior?.includes(uid) ?? false,
     expired: lapsed?.includes(uid) ?? false,
-    declined: s.declines?.includes(uid) ?? false,
+    declined:
+      (s.declines?.includes(uid) || s.cantMakeIt?.includes(uid)) ?? false,
     ...(s.phase === "Confirmation" && s.reserves?.includes(uid)
       ? { reservePosition: s.reserves.indexOf(uid) + 1 }
       : {}),

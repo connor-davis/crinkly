@@ -68,7 +68,7 @@ function run(state = blank()) {
       });
       for (const [i, name] of people.entries())
         act(
-          { kind: "join", name, slots: [Math.floor(i / 2)], friday: true },
+          { kind: "join", name, slots: [Math.floor(i / 2)], knockouts: true },
           name,
           "player",
         );
@@ -202,7 +202,7 @@ describe("organiser bracket rulings", () => {
     expect(() => event.act({ ...decision, absent: ["a"] })).toThrow();
 
     // The ruling is refused one millisecond before the Friday slot, and accepted at it.
-    const start = calendar(firstWeek).friday[6];
+    const start = calendar(firstWeek).knockouts[6].at;
     expect(() =>
       event.act(decision, "organiser", "organiser", start - 1),
     ).toThrow();
@@ -216,10 +216,18 @@ describe("organiser bracket rulings", () => {
       y: 0,
     });
 
-    // The winner takes the whole pot of 1600, and the runner-up gets nothing.
-    expect(eventPrizes(event.state.pot, event.match)).toEqual({
-      champion: 1600,
-      runnerUp: 0,
+    // The six players who never arrived for their qualifiers gave no notice, so their R600 went to the bar.
+    expect(event.state.bar).toBe(600);
+    expect(event.state.pot).toBe(1000);
+
+    // A walkover final still pays the split of what is left: the winner 700, and the absent runner-up 300.
+    expect(
+      eventPrizes(event.state.pot, event.state.format.split, event.match),
+    ).toEqual({
+      champion: 700,
+      runnerUp: 300,
+      semi: 0,
+      quarter: 0,
     });
 
     // The report is the same as before the final ruling.
@@ -229,12 +237,12 @@ describe("organiser bracket rulings", () => {
     expect(topTen([event.state])).toEqual([]);
     event.act({ kind: "finish" });
 
-    // Only the champion has an award.
+    // Only the champion has an award. The empty runner-up place goes to the champion.
     expect(
       [...personalRecords(event.state).values()].flatMap((row) =>
         row.award ? [row.award] : [],
       ),
-    ).toEqual([{ place: "Champion", amount: 1600 }]);
+    ).toEqual([{ place: "Champion", amount: 1000 }]);
 
     // The finalist is ranked first with one title.
     expect(topTen([event.state])).toEqual([
@@ -267,26 +275,33 @@ describe("organiser bracket rulings", () => {
       y: 0,
     });
     expect(event.state.pot).toBe(0);
+    expect(event.state.bar).toBe(600);
 
     // Nobody wins a title in an abandoned event.
-    expect(eventPrizes(event.state.pot, event.match)).toEqual({
+    expect(
+      eventPrizes(event.state.pot, event.state.format.split, event.match),
+    ).toEqual({
       champion: 0,
       runnerUp: 0,
+      semi: 0,
+      quarter: 0,
     });
 
     // The report is unchanged by the ruling.
     expect(rebuild([event.state]).report).toEqual(before);
 
     // Every entry has a payment row, and each payer settles once.
+    // The six who skipped their qualifier gave no notice, so the bar kept their fees.
     const rows = event.state.payments!;
     expect(rows).toHaveLength(16);
+    expect(rows.filter((p) => p.state === "Kept by bar")).toHaveLength(6);
 
     // No award is given.
     expect(
       [...personalRecords(event.state).values()].some((row) => row.award),
     ).toBe(false);
 
-    // The no-show player is due a refund. Eight payers are marked as no-shows.
+    // The no-show player is due a refund. Two payers are marked as no-shows.
     expect(personalRecords(event.state).get(lateNoShow)?.fee?.state).toBe(
       "Refund due",
     );
@@ -294,7 +309,7 @@ describe("organiser bracket rulings", () => {
       state: "Refund due",
       settlement: "No show",
     });
-    expect(rows.filter((p) => p.settlement === "No show")).toHaveLength(8);
+    expect(rows.filter((p) => p.settlement === "No show")).toHaveLength(2);
 
     // The no-show player cannot choose a settlement.
     expect(() =>

@@ -1,6 +1,7 @@
 // Player swap planner page: qualifier slot comparison, swap window and per-player availability checks.
-import { useState } from "react";
+import { useContext, useState } from "react";
 import type { Match } from "../../app/model";
+import { publicBoard } from "../../app/sessionContext";
 import { Choice } from "../../components/Choice";
 import { Label } from "../../components/ui/label";
 import { Check, Facts, FixtureField, Note, Panel } from "./WorkspaceParts";
@@ -8,7 +9,8 @@ import { demoCalendar, isQualifier, localDate } from "./workspaceHelpers";
 
 // The swap planner. Players compare two qualifier slots and check both players can make the new times.
 export function SwapPlanner({ matches }: { matches: Match[] }) {
-  const qualifiers = matches.filter(isQualifier);
+  const { format } = useContext(publicBoard);
+  const qualifiers = matches.filter((match) => isQualifier(match, format));
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
 
@@ -46,7 +48,11 @@ export function SwapPlanner({ matches }: { matches: Match[] }) {
           items={[
             ["Demo swap deadline", localDate(demoCalendar.swapDeadline)],
             ["Demo final lock", localDate(demoCalendar.lock)],
-            ["Group start", "17:00 for both qualifier slots on the same day"],
+            [
+              "Group start",
+              format.rounds[0].start +
+                " for the qualifier slots on the same day",
+            ],
           ]}
         />
         <p>

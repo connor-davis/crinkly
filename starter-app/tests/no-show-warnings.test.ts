@@ -19,7 +19,8 @@ function scenario(index: number, aSeat: number, bSeat: number): State {
     match.parse({ ...fixture, status: "Scheduled", x: 0, y: 0 }),
   );
 
-  // The two sides of the chosen fixture.
+  // The two sides of the chosen fixture, and the seats they sit in.
+  fixtures[index].seats = [aSeat, bSeat];
   const { a, b } = fixtures[index];
 
   // Sixteen fake players, each with a seat number.
@@ -33,7 +34,7 @@ function scenario(index: number, aSeat: number, bSeat: number): State {
     sample: false,
     receivedAt: 0,
     available: [Math.floor(seat / 2)],
-    friday: true as const,
+    knockouts: true as const,
   }));
 
   // The playing tournament that is returned.

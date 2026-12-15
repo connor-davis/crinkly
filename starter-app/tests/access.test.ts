@@ -139,7 +139,7 @@ it("limits public reads, isolates duties and prevents official client writes", a
     const data = {
       available: ["Q2"],
       preferred: "Q2",
-      friday: true,
+      knockouts: true,
       receivedAt: serverTimestamp(),
     };
 
@@ -152,6 +152,7 @@ it("limits public reads, isolates duties and prevents official client writes", a
         priorityClose: Timestamp.fromMillis(1),
         publicOpen: Timestamp.fromMillis(2),
         close: Timestamp.fromMillis(4102444800000),
+        slots: ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8"],
       });
       await setDoc(doc(db, memberPath("demo-player")), {
         role: "player",
@@ -168,7 +169,7 @@ it("limits public reads, isolates duties and prevents official client writes", a
       { available: ["Q2", "Q2"] },
       { available: ["Q9"] },
       { preferred: "Q3" },
-      { friday: false },
+      { knockouts: false },
       { receivedAt: Timestamp.fromMillis(100) },
       { role: "staff" },
       { priority: true },
@@ -318,6 +319,50 @@ it("limits public reads, isolates duties and prevents official client writes", a
       await assertFails(deleteDoc(doc(client, board)));
       await assertFails(read(client, "confidentialRatings/any"));
     }
+
+    // The money requests: a player may say they cannot make it, and only the organiser rules on a refund.
+    const tid = "2027-02-08-abc123";
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "tournaments/" + tid), {
+        id: tid,
+        phase: "Confirmation",
+        current: 0,
+      });
+    });
+    const send = (uid: string, kind: string, extra = {}) =>
+      setDoc(doc(role(uid.slice(5)), "requests/" + uid), {
+        uid,
+        role: uid.slice(5),
+        id: "00000000-0000-4000-8000-000000000000",
+        week: "",
+        tournament: tid,
+        revision: 0,
+        action: { kind, ...extra },
+        pendingAt: serverTimestamp(),
+        at: serverTimestamp(),
+      });
+    await assertSucceeds(send("demo-player", "cantMakeIt"));
+    await assertFails(send("demo-staff", "cantMakeIt"));
+    await assertFails(send("demo-staff", "approveRefund", { reference: "R1" }));
+    await assertFails(
+      send("demo-player", "declineRefund", { reference: "R1" }),
+    );
+    await assertSucceeds(
+      send("demo-organiser", "approveRefund", { reference: "R1" }),
+    );
+    await env.withSecurityRulesDisabled((ctx) =>
+      deleteDoc(doc(ctx.firestore(), "requests/demo-organiser")),
+    );
+    await assertSucceeds(
+      send("demo-organiser", "declineRefund", { reference: "R1" }),
+    );
+    // Leave nothing behind for the suites that share this emulator.
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await deleteDoc(doc(db, "tournaments/" + tid));
+      for (const uid of ["demo-player", "demo-staff", "demo-organiser"])
+        await deleteDoc(doc(db, "requests/" + uid));
+    });
   } finally {
     await env.cleanup();
   }

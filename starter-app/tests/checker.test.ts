@@ -305,7 +305,7 @@ it("processes authenticated requests in the organiser browser and archives the r
         kind: "join",
         name: "Local Player",
         slots: [0, 1, 2, 3, 4, 5, 6, 7],
-        friday: true,
+        knockouts: true,
       },
     };
 
@@ -707,7 +707,7 @@ it("processes authenticated requests in the organiser browser and archives the r
       ["River", "Lake", "Hill"].map((name) => ({
         ...entry.action,
         kind: "join",
-        friday: true,
+        knockouts: true,
         name,
       })),
     );
@@ -715,7 +715,7 @@ it("processes authenticated requests in the organiser browser and archives the r
 
     // Brook joins with the player account, after the three others.
     await act(
-      { ...entry.action, kind: "join", friday: true, name: "Brook" },
+      { ...entry.action, kind: "join", knockouts: true, name: "Brook" },
       player,
       "demo-player",
     );

@@ -1,7 +1,17 @@
 // Staff attendance page: check-in sheet for qualifier and quarter-final fixtures with deadline rules.
 import { useState } from "react";
+import { useContext } from "react";
 import { Clock3 } from "lucide-react";
 import type { Match } from "../../app/model";
+import { publicBoard } from "../../app/sessionContext";
+import {
+  dayName,
+  ids,
+  minutesOf,
+  roundSize,
+  roundStart,
+  timeOf,
+} from "../../domain/format";
 import { Facts, MatchTool, Note, OptionField, Panel } from "./WorkspaceParts";
 import { arrival, isQualifier } from "./workspaceHelpers";
 
@@ -14,6 +24,7 @@ const checkInOptions = [
 
 // One check-in card for a match. The outcome text updates as staff pick each player's status.
 function AttendanceSheet({ match }: { match: Match }) {
+  const { format } = useContext(publicBoard);
   const [left, setLeft] = useState("");
   const [right, setRight] = useState("");
 
@@ -30,8 +41,8 @@ function AttendanceSheet({ match }: { match: Match }) {
     <>
       <Facts
         items={[
-          ["Check-in by", arrival(match)],
-          ["Grace period", match.day === "Friday" ? "None" : "30 minutes"],
+          ["Check-in by", arrival(match, format)],
+          ["Grace period", isQualifier(match, format) ? "30 minutes" : "None"],
         ]}
       />
       <div className="ws-pair">
@@ -58,12 +69,16 @@ function AttendanceSheet({ match }: { match: Match }) {
 
 // The check-in page. Staff use the cards to record who turned up by the deadline.
 export function Attendance({ matches }: { matches: Match[] }) {
+  const { format } = useContext(publicBoard);
+  const days = dayName(format.rounds[1].date);
+  // The roll call covers the first two rounds, but not the final.
+  const roll = ids(format).slice(0, roundStart(format, 2));
   return (
     <div className="ws-split">
       <MatchTool
         title="Check-in sheet"
         matches={matches.filter(
-          (match) => isQualifier(match) || /^QF[1-4]$/.test(match.id),
+          (match) => match.id !== "Final" && roll.includes(match.id),
         )}
       >
         {(match) => <AttendanceSheet match={match} />}
@@ -73,12 +88,14 @@ export function Attendance({ matches }: { matches: Match[] }) {
           items={[
             ["One player present", "Present player advances 0–0"],
             ["Both absent", "Keep the slot vacant for organiser review"],
-            ["Friday replacements", "None"],
+            [days + " replacements", "None"],
           ]}
         />
         <Note icon={Clock3}>
-          Check in all eight Friday players by 17:00. Use the quarter-final
-          fixtures to find their scheduled pairings.
+          Check in all {roundSize(format, 1) * 2} {days} players by{" "}
+          {timeOf(minutesOf(format.rounds[1].start) - 30)}. Use the{" "}
+          {format.rounds[1].name.toLowerCase().replace(/s$/, "")} fixtures to
+          find their scheduled pairings.
         </Note>
       </Panel>
     </div>

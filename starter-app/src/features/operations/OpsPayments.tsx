@@ -9,32 +9,48 @@ import { Checkbox } from "../../components/ui/checkbox";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { timed } from "../../app/firebase";
-import { calendar } from "../../domain/calendar";
+import { arrivalWindow, calendar } from "../../domain/calendar";
 import {
   canRecordAdvance,
   eventPrizes,
   receiptReference,
 } from "../../domain/desk";
 import { useMatchTime } from "../matches/matchTime";
-import { Explanation, Panel, Rows, type Props, type Send } from "./OpsShared";
+import {
+  Explanation,
+  formatOf,
+  Panel,
+  Rows,
+  type Props,
+  type Send,
+} from "./OpsShared";
 
-// Records a R100 cash advance for a confirmed player.
+// Records a cash advance for a confirmed player.
 // The receipt must be valid and cannot use the reserved CASH- or CREDIT- prefixes.
 export function AdvanceCash({ d, send }: Props) {
   const [seat, select] = useState(""),
     [reference, set] = useState(""),
     [confirmed, confirm] = useState(false);
 
-  const now = useMatchTime(d.monday);
-  const schedule = calendar(d.monday);
+  const format = formatOf(d);
+  const now = useMatchTime(d.monday, false, format);
+  const schedule = calendar(d.monday, format);
   const candidates =
     d.advanceOptions ??
     (d.roster ?? []).filter(
       (p) => p.confirmed && !p.paid && canRecordAdvance(d, p.seat),
     );
-  const options = candidates.filter(
-    (p) => !timed || now <= schedule.qualifiers[Math.floor(p.seat / 2)].arrival,
-  );
+  // The next match a seat plays, which says when its check-in closes.
+  const nextMatch = (seat: number) =>
+    d.fixtures.find((m) => m.status !== "Approved" && m.seats.includes(seat));
+  const options = candidates.filter((p) => {
+    const m = nextMatch(p.seat);
+    return (
+      !timed ||
+      !m ||
+      now <= arrivalWindow(schedule, d.fixtures.indexOf(m), m).cutoff
+    );
+  });
   const payerKey = (p: (typeof options)[number]) =>
     JSON.stringify([d.monday, p.seat, p.name]);
   const current = options.find((p) => payerKey(p) === seat);
@@ -53,8 +69,8 @@ export function AdvanceCash({ d, send }: Props) {
   return (
     <Panel title="Advance cash">
       <p>
-        Record R100 only after receiving cash. Give the player the matching
-        receipt. They must still check in on the day.
+        Record R{format.fee} only after receiving cash. Give the player the
+        matching receipt. They must still check in on the day.
       </p>
       {options.length ? (
         <>
@@ -72,7 +88,7 @@ export function AdvanceCash({ d, send }: Props) {
                 { value: "", label: "Choose a player" },
                 ...options.map((p) => ({
                   value: payerKey(p),
-                  label: p.name + " · Q" + (1 + Math.floor(p.seat / 2)),
+                  label: p.name + " · " + (nextMatch(p.seat)?.id ?? ""),
                 })),
               ]}
             />
@@ -101,7 +117,7 @@ export function AdvanceCash({ d, send }: Props) {
               checked={!!current && confirmed}
               onCheckedChange={(v) => confirm(v === true)}
             />
-            I received R100 cash for {current?.name ?? "this player"}
+            I received R{format.fee} cash for {current?.name ?? "this player"}
           </Label>
           <Button
             disabled={!confirmed || !current || !valid}
@@ -125,10 +141,21 @@ export function AdvanceCash({ d, send }: Props) {
   );
 }
 
+// The count and the rand total of the ledger rows in one state.
+function total(d: Props["d"], state: string) {
+  const rows = (d.ledger ?? []).filter((r) => r.state === state);
+  return rows.length + " · R" + rows.reduce((sum, r) => sum + r.amount, 0);
+}
+
 // The organiser's money screen: cash totals, advance payments, cancellation, receipts and refunds.
 export function Ledger({ d, send }: Props) {
+  const format = formatOf(d);
   const final = d.fixtures.at(-1);
-  const split = eventPrizes(d.pot, final);
+  const split = eventPrizes(d.pot, format.split, final);
+  const requested = (d.ledger ?? []).filter(
+    (r) => r.state === "Refund requested",
+  );
+  const due = (d.ledger ?? []).filter((r) => r.state === "Refund due");
   const abandoned = final?.outcome === "Vacancy";
   const walkover = final?.outcome === "Walkover";
   const cancellable =
@@ -148,7 +175,8 @@ export function Ledger({ d, send }: Props) {
           </div>
           <Rows
             items={[
-              [d.paid.length + " paid", "R100 per player"],
+              [d.paid.length + " paid", "R" + format.fee + " per player"],
+              ["Kept by the bar", "R" + (d.bar ?? 0)],
               ...(abandoned
                 ? [["Prizes", "None awarded"] as [string, string]]
                 : [
@@ -157,6 +185,17 @@ export function Ledger({ d, send }: Props) {
                       string,
                       string,
                     ],
+                    ...(format.split.length > 2
+                      ? [
+                          ["3rd and 4th, each", "R" + split.semi] as [
+                            string,
+                            string,
+                          ],
+                        ]
+                      : []),
+                    ...(format.split.length > 4
+                      ? [["5th, each", "R" + split.quarter] as [string, string]]
+                      : []),
                   ]),
               [
                 "Awaiting refund or credit choice",
@@ -165,13 +204,9 @@ export function Ledger({ d, send }: Props) {
                     .length,
                 ),
               ],
-              [
-                "Refunds due",
-                "R" +
-                  100 *
-                    (d.ledger ?? []).filter((r) => r.state === "Refund due")
-                      .length,
-              ],
+              ["Refunds requested", total(d, "Refund requested")],
+              ["Refunds due", total(d, "Refund due")],
+              ["Refunded", total(d, "Refunded")],
             ]}
           />
           <p>
@@ -179,6 +214,57 @@ export function Ledger({ d, send }: Props) {
             credit balances. Cash refunds and prize payments are manual.
           </p>
         </Panel>
+        {!!requested.length && (
+          <Panel title="Refund requests">
+            <p>
+              A declined refund goes to the bar. An approved one moves to
+              refunds due.
+            </p>
+            {requested.map((row) => (
+              <div className="recordLine" key={row.reference}>
+                <strong>
+                  {row.name} · R{row.amount}
+                </strong>
+                <small>{row.reference}</small>
+                <Button
+                  onClick={() =>
+                    send({ kind: "approveRefund", reference: row.reference })
+                  }
+                >
+                  Approve refund for {row.name}
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    send({ kind: "declineRefund", reference: row.reference })
+                  }
+                >
+                  Decline refund for {row.name}
+                </Button>
+              </div>
+            ))}
+          </Panel>
+        )}
+        {!!due.length && (
+          <Panel title="Refunds due">
+            {due.map((row) => (
+              <div className="recordLine" key={row.reference}>
+                <strong>
+                  {row.name} · R{row.amount}
+                </strong>
+                <small>{row.reference}</small>
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    send({ kind: "refund", reference: row.reference })
+                  }
+                >
+                  I returned R{row.amount} to {row.name}
+                </Button>
+              </div>
+            ))}
+          </Panel>
+        )}
         {["Confirmation", "Playing"].includes(d.phase) && (
           <AdvanceCash d={d} send={send} />
         )}
@@ -212,18 +298,9 @@ export function Ledger({ d, send }: Props) {
                 <RecordedSettlement
                   name={row.name}
                   reference={row.reference}
+                  fee={row.amount}
                   send={send}
                 />
-              )}
-              {row.state === "Refund due" && (
-                <Button
-                  variant="outline"
-                  onClick={() =>
-                    send({ kind: "refund", reference: row.reference })
-                  }
-                >
-                  I returned R100 to {row.name}
-                </Button>
               )}
             </div>
           ))
@@ -236,7 +313,7 @@ export function Ledger({ d, send }: Props) {
           <Rows
             items={d.creditBalances.map(({ name, week }) => [
               name,
-              "R100 · issued " + week,
+              "R" + format.fee + " · issued " + week,
             ])}
           />
         </Panel>
@@ -249,10 +326,12 @@ export function Ledger({ d, send }: Props) {
 function RecordedSettlement({
   name,
   reference,
+  fee,
   send,
 }: {
   name: string;
   reference: string;
+  fee: number;
   send: Send;
 }) {
   const [choice, choose] = useState("");
@@ -266,10 +345,10 @@ function RecordedSettlement({
         onChange={choose}
         options={[
           { value: "", label: "Choose a settlement" },
-          { value: "Refund", label: "R100 manual refund" },
+          { value: "Refund", label: "R" + fee + " manual refund" },
           {
             value: "Credit",
-            label: "R100 entry credit and next-event priority",
+            label: "R" + fee + " entry credit and next-event priority",
           },
         ]}
       />
@@ -294,18 +373,23 @@ function RecordedSettlement({
   );
 }
 
-// The player's R100 entry fee choice after an abandoned final, or their entry credit.
+// The player's entry fee choice after an abandoned final, or their entry credit.
 export function PlayerSettlement({ d, send }: Props) {
   const [choice, choose] = useState("");
   const state = d.mySettlement;
+  const fee = "R" + formatOf(d).fee;
   if (!state && !d.myCredit) return null;
 
   return (
-    <Panel title={state ? "Your R100 entry fee" : "Your R100 entry credit"}>
+    <Panel
+      title={
+        state ? "Your " + fee + " entry fee" : "Your " + fee + " entry credit"
+      }
+    >
       {state === "Choose" ? (
         <>
           <p>
-            The final was abandoned. Choose a manual R100 refund or an R100
+            The final was abandoned. Choose a manual {fee} refund or an {fee}
             entry credit with priority registration for the next event. Your
             confirmed choice is final.
           </p>
@@ -315,8 +399,8 @@ export function PlayerSettlement({ d, send }: Props) {
             onChange={choose}
             options={[
               { value: "", label: "Choose refund or credit" },
-              { value: "Refund", label: "R100 refund" },
-              { value: "Credit", label: "R100 credit and priority" },
+              { value: "Refund", label: fee + " refund" },
+              { value: "Credit", label: fee + " credit and priority" },
             ]}
           />
           <Button
@@ -330,13 +414,13 @@ export function PlayerSettlement({ d, send }: Props) {
           </Button>
         </>
       ) : state === "Refund due" ? (
-        <p>R100 refund due. Arrange the cash return with the organiser.</p>
+        <p>{fee} refund due. Arrange the cash return with the organiser.</p>
       ) : state === "Refunded" ? (
-        <p>The organiser recorded your R100 refund as returned.</p>
+        <p>The organiser recorded your {fee} refund as returned.</p>
       ) : null}
       {d.myCredit && (
         <p>
-          Your R100 credit applies when you check in for a future qualifier and
+          Your {fee} credit applies when you check in for a future qualifier and
           stays available until you use it.{" "}
           {state === "Credit" &&
             "You have priority registration for the next competition."}

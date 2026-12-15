@@ -4,13 +4,14 @@ import type { Action } from "./desk";
 import type { Role } from "../app/demo";
 import type { State } from "./competition";
 import { requireState } from "./validation";
+import { idPattern } from "./format";
 
 // A warning id looks like "2026-12-07-1a2b3c_Q1_a": the tournament, the match and the side.
 // The tournament id (not just the week) keeps two tournaments in the same week apart.
 export const warningId = z
   .string()
   .regex(
-    /^\d{4}-\d{2}-\d{2}-[0-9a-f]{6}_(?:Q[1-8]|QF[1-4]|SF[12]|Final)_[ab]$/,
+    /^\d{4}-\d{2}-\d{2}-[0-9a-f]{6}_(?:Q\d{1,2}|L(?:16|32)-\d{1,2}|QF[1-4]|SF[12]|Final)_[ab]$/,
   );
 
 // The request an organiser sends to correct a warning. A reason is needed, for the record.
@@ -35,11 +36,11 @@ export type WarningCorrection = z.infer<typeof correctWarningAction>;
 export const noShowWarning = z.strictObject({
   tournament: z.string().regex(/^\d{4}-\d{2}-\d{2}-[0-9a-f]{6}$/),
   week: z.iso.date(),
-  fixture: z.string().regex(/^(?:Q[1-8]|QF[1-4]|SF[12]|Final)$/),
+  fixture: z.string().regex(idPattern),
   side: z.enum(["a", "b"]),
   player: z.string().min(1).max(128),
   name: z.string().min(2).max(28),
-  seat: z.int().min(0).max(15),
+  seat: z.int().min(0).max(63),
   operation: z.uuid(),
   correctedBy: z.uuid().optional(),
 });
@@ -113,11 +114,10 @@ export function confirmedNoShows(
     requireState(entry, "The absent player is missing from the entry list.");
     if (entry.sample) return [];
 
-    // Check the player's seat matches the match they were in. Late rounds skip this check.
+    // Check the player's seat matches the seat stored on the match they were in.
     const seat = before.seats.indexOf(entry.player);
     requireState(
-      seat >= 0 &&
-        (position >= 8 || seat === position * 2 + Number(side === "b")),
+      seat >= 0 && seat === match.seats[side === "a" ? 0 : 1],
       "The absent player could not be matched to a confirmed place.",
     );
     return [

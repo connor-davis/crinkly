@@ -115,7 +115,7 @@ test("organiser and player phones follow Johannesburg deadlines across rest week
       {
         kind: "join",
         name: "Morgan",
-        friday: true,
+        knockouts: true,
         slots: [0, 1, 2, 3, 4, 5, 6, 7],
       },
       c.publicOpen,
@@ -315,7 +315,7 @@ test("match desk follows the first break, lag, overnight hold and Friday arrival
   await expect(absent).toBeDisabled();
 
   // Checks the cash and absent buttons open at the right times around arrival.
-  const { arrival, kickoff } = c.qualifiers[0];
+  const { arrival, at: kickoff } = c.slots[0];
   await clock(page, arrival);
   await expect(cash).toBeEnabled();
   await expect(absent).toBeDisabled();
@@ -392,7 +392,7 @@ test("match desk follows the first break, lag, overnight hold and Friday arrival
 
   // Works through the eight qualifiers: absent players, then a vacancy or an approval.
   for (let i = 0; i < 8; i++) {
-    const at = c.qualifiers[i].arrival;
+    const at = c.slots[i].arrival;
     if (i === 0) act({ kind: "check", side: "a", present: false }, at + 1);
     else
       act(
@@ -419,12 +419,12 @@ test("match desk follows the first break, lag, overnight hold and Friday arrival
   const bye = page.locator(".caseReview");
   const present = bye.getByRole("button", { name: /Check in / });
   const missing = bye.getByRole("button", { name: /Mark .* absent/ });
-  await clock(page, c.fridayArrival);
+  await clock(page, c.knockouts[0].arrival);
   await expect(present).toBeEnabled();
   await expect(missing).toBeDisabled();
   await expect(button("Check in").first()).toBeEnabled();
   await expect(absent).toBeDisabled();
-  await clock(page, c.fridayArrival + 1);
+  await clock(page, c.knockouts[0].arrival + 1);
   await expect(present).toBeDisabled();
   await expect(missing).toBeEnabled();
   await expect(button("Check in").first()).toBeDisabled();
@@ -466,12 +466,12 @@ test("match desk follows the first break, lag, overnight hold and Friday arrival
   await publish();
 
   // The outcome picker opens at the final time, then a walkover needs a reason and a tick.
-  await clock(page, c.friday[6] - 1);
+  await clock(page, c.knockouts[6].at - 1);
   const outcome = page.getByRole("combobox", {
     name: "Eligible finalists present",
   });
   await expect(outcome).toBeDisabled();
-  await clock(page, c.friday[6]);
+  await clock(page, c.knockouts[6].at);
   await choose(page, "Eligible finalists present", /^Only .* present$/);
   await expect(page.getByText(/full R100 retained pot/)).toBeVisible();
   await expect(button("Approve final walkover")).toBeDisabled();
@@ -535,7 +535,7 @@ test("an abandoned tournament shows the right refund and credit controls on phon
         kind: "join",
         name: "Entrant " + String.fromCharCode(65 + i),
         slots: [Math.floor(i / 2)],
-        friday: true,
+        knockouts: true,
       },
       i ? "entrant-" + i : uid,
     );

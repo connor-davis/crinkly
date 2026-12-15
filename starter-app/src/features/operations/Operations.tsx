@@ -15,7 +15,7 @@ import {
   FinalReview,
   VacancyReview,
 } from "./OpsCaseReviews";
-import { Panel, type Props } from "./OpsShared";
+import { formatOf, Panel, type Props } from "./OpsShared";
 
 // Re-exported so existing imports from this file keep working.
 export {
@@ -95,10 +95,10 @@ export function Operations({
             {d.seat && !abandoned && (
               <p>
                 {d.myPaid
-                  ? "R100 entry fee received"
+                  ? "R" + formatOf(d).fee + " entry fee received"
                   : d.myCredit
-                    ? "R100 entry credit available"
-                    : "R100 cash entry"}
+                    ? "R" + formatOf(d).fee + " entry credit available"
+                    : "R" + formatOf(d).fee + " cash entry"}
               </p>
             )}
             <Link to="/player/receipts" className="textLink">

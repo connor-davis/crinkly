@@ -1,6 +1,7 @@
 // Week helpers: finds the next competition Monday and builds the week's date labels.
 import { createContext } from "react";
 import { calendar } from "./calendar";
+import { type Format } from "./format";
 
 // Finds the next Monday that a competition can start on, as a YYYY-MM-DD date.
 // Before noon on a Monday, the same Monday is still allowed.
@@ -18,11 +19,11 @@ export function upcomingMonday(now = Date.now()) {
 
 // Builds the labels shown for a week: the five days, the date range and the timetable.
 // With no Monday given, it uses the upcoming one and marks the week as not scheduled.
-export function weekDates(monday?: string) {
+export function weekDates(monday?: string, format?: Format) {
   // A week with a set Monday is scheduled. Otherwise it is a rest week.
   const scheduled = !!monday;
   monday ??= upcomingMonday();
-  const c = calendar(monday);
+  const c = calendar(monday, format);
 
   // Formats a time in South African time, using the given display options.
   const fmt = (value: number, options: Intl.DateTimeFormatOptions) =>
@@ -31,9 +32,12 @@ export function weekDates(monday?: string) {
       ...options,
     }).format(value);
 
-  // One row for each of the five days: name, day number and month.
-  const dates = Array.from({ length: 5 }, (_, i) => {
-    const t = c.start + 86400000 * i;
+  // One row for each play day: name, day number and month.
+  const playDays = [
+    ...new Set(c.format.rounds.flatMap((r) => r.days ?? [r.date])),
+  ].sort();
+  const dates = playDays.map((date) => {
+    const t = Date.parse(date + "T00:00:00+02:00");
     return {
       day: fmt(t, { weekday: "long" }),
       date: fmt(t, { day: "2-digit" }),
@@ -47,7 +51,7 @@ export function weekDates(monday?: string) {
     month: "long",
     year: "numeric",
     timeZone: "Africa/Johannesburg",
-  }).formatRange(c.start, c.fridayArrival);
+  }).formatRange(c.start, c.playEnd);
 
   // Short label for one moment, such as "Mon 7 Dec, 12:00".
   const at = (value: number) =>

@@ -1,6 +1,9 @@
 // Player fixtures page: day picker, expandable fixture list and arrival rules.
-import { useState } from "react";
+import { useContext, useState } from "react";
 import type { Match } from "../../app/model";
+import { publicBoard } from "../../app/sessionContext";
+import { Week } from "../../domain/week";
+import { dayName, minutesOf, roundSize, timeOf } from "../../domain/format";
 import { Button } from "../../components/ui/button";
 import {
   Accordion,
@@ -11,12 +14,12 @@ import {
 import { Facts, Panel } from "./WorkspaceParts";
 import { arrival, raceTo } from "./workspaceHelpers";
 
-// The days of the week shown as buttons. Friday is the default day.
-const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
-
 // The player's fixtures screen. Pick a day to see its matches and how arrival works.
 export function PlayerFixtures({ matches }: { matches: Match[] }) {
-  const [day, setDay] = useState("Friday");
+  // The play days shown as buttons. The last day is the default day.
+  const days = useContext(Week).dates.map((date) => date.day);
+  const { format } = useContext(publicBoard);
+  const [day, setDay] = useState(days[days.length - 1]);
   const [expanded, setExpanded] = useState("");
 
   const visible = matches.filter((match) => match.day === day);
@@ -77,8 +80,8 @@ export function PlayerFixtures({ matches }: { matches: Match[] }) {
                 <AccordionContent>
                   <div className="ws-fixture-detail">
                     <p>
-                      Table 1 · Best of {raceTo(match) * 2 - 1} · Check in by{" "}
-                      {arrival(match)}
+                      Table 1 · Best of {raceTo(match, format) * 2 - 1} · Check
+                      in by {arrival(match, format)}
                     </p>
                     {match.status === "Approved" && match.x !== match.y && (
                       <p>{match.x > match.y ? match.a : match.b} advances.</p>
@@ -96,10 +99,19 @@ export function PlayerFixtures({ matches }: { matches: Match[] }) {
         <Facts
           items={[
             [
-              "Monday to Thursday",
+              dayName(format.rounds[0].date) +
+                " to " +
+                dayName(format.rounds[0].days!.at(-1)!),
               "30 minutes of grace from the scheduled start",
             ],
-            ["Friday", "All eight winners check in at 17:00. No grace period."],
+            [
+              dayName(format.rounds[1].date),
+              "All " +
+                roundSize(format, 1) * 2 +
+                " winners check in at " +
+                timeOf(minutesOf(format.rounds[1].start) - 30) +
+                ". No grace period.",
+            ],
             ["Single absence", "The present opponent advances 0–0."],
             ["Double absence", "The slot stays vacant for organiser review."],
           ]}

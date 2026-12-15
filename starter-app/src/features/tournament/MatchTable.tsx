@@ -13,8 +13,15 @@ import {
   VacancyReview,
   ArrivalCorrection,
 } from "../operations/Operations";
-import { winsRequired } from "../../app/model";
 import { abnormalReasons, type Desk } from "../../domain/desk";
+import {
+  race,
+  roundOf,
+  roundSize,
+  minutesOf,
+  timeOf,
+} from "../../domain/format";
+import { formatOf } from "../operations/OpsShared";
 import {
   calendar,
   regulation,
@@ -52,9 +59,16 @@ export function Table({
   const reasons = abnormalReasons;
 
   // Current time and the deadlines that decide what the staff can do.
-  const now = useMatchTime(d.monday, !!d.clock || d.lagStarted !== undefined);
-  const arrival = arrivalStatus(d.monday, d.current, now);
-  const timing = regulation(calendar(d.monday), d.current, now);
+  const format = formatOf(d);
+  const fee = "R" + format.fee;
+  const schedule = calendar(d.monday, format);
+  const now = useMatchTime(
+    d.monday,
+    !!d.clock || d.lagStarted !== undefined,
+    format,
+  );
+  const arrival = arrivalStatus(d.monday, d.current, now, format, m);
+  const timing = regulation(schedule, d.current, now, m);
   const early = timed && now < timing.kickoff;
   const tooLate = timed && now >= timing.slotLimit;
   const lagExpired =
@@ -85,7 +99,7 @@ export function Table({
     now <= (d.clock?.end ?? 0) + 300000;
 
   // Whether the match is decided, and whether both players have checked in.
-  const finished = m.advance || Math.max(m.x, m.y) === winsRequired(m.id);
+  const finished = m.advance || Math.max(m.x, m.y) === race(format, m.id);
   const active = d.attendance[m.a] && d.attendance[m.b];
 
   // Only one branch below is shown at a time, based on the match state.
@@ -94,7 +108,7 @@ export function Table({
       <h2>
         {m.id} · {m.day} {m.time}
       </h2>
-      <small>First to {winsRequired(m.id)} frames</small>
+      <small>First to {race(format, m.id)} frames</small>
       <Bout m={m} />
       {admin && m.id === "Final" && m.status === "Scheduled" && !d.clock && (
         <FinalReview key={m.id} d={d} send={send} />
@@ -146,16 +160,17 @@ export function Table({
               </Label>
               <Button
                 disabled={
-                  note.trim().length < 3 || (timed && !canResumeLag(now))
+                  note.trim().length < 3 ||
+                  (timed && !canResumeLag(schedule, now))
                 }
                 onClick={() => send({ kind: "resume", reason: note })}
               >
                 Resume lag
               </Button>
-              {timed && !canResumeLag(now) && (
+              {timed && !canResumeLag(schedule, now) && (
                 <p role="status">
-                  A full five minutes must fit before 22:40 SAST. Resume on an
-                  approved date.
+                  A full five minutes must fit before {timeOf(schedule.stop)}{" "}
+                  SAST. Resume on an approved date.
                 </p>
               )}
             </>
@@ -201,26 +216,34 @@ export function Table({
       ) : !active ? (
         <>
           <p>
-            {d.current < 8
-              ? "Collect R100 once per entrant. Check in by 30 minutes after the scheduled start."
-              : "Friday check-in by 17:00. No grace period or replacements."}
+            {d.current < roundSize(format, 0)
+              ? "Collect " +
+                fee +
+                " once per entrant. Check in by 30 minutes after the scheduled start."
+              : m.day +
+                " check-in by " +
+                timeOf(
+                  minutesOf(format.rounds[roundOf(format, d.current)].start) -
+                    30,
+                ) +
+                ". No grace period or replacements."}
           </p>
           {timed && <p role="status">{arrival.label}</p>}
           {(["a", "b"] as const).map((side) => (
             <div className="checkLine" key={side}>
               <strong>{m[side]}</strong>
               {d.paid.includes(m[side]) ? (
-                <span>R100 paid</span>
+                <span>{fee} paid</span>
               ) : d.attendance[m[side]] === false ? (
                 <span>Unpaid</span>
               ) : d.creditArrivals?.includes(m[side]) ? (
-                <span>R100 entry credit</span>
+                <span>{fee} entry credit</span>
               ) : (
                 <Button
                   disabled={!arrival.canArrive}
                   onClick={() => send({ kind: "cash", side })}
                 >
-                  Record R100 cash
+                  Record {fee} cash
                 </Button>
               )}
               {d.attendance[m[side]] ? (

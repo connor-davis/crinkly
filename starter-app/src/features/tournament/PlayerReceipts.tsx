@@ -25,9 +25,11 @@ const money = (value: number) => "R" + value.toLocaleString("en-ZA");
 const status = {
   Received: "Entry fee received",
   "Choice due": "Choose a refund or credit",
+  "Refund requested": "Refund requested",
   "Refund due": "Refund due",
   Refunded: "Refund recorded",
   Credited: "Entry credit issued",
+  "Kept by bar": "Entry fee kept by the bar",
 };
 
 // Shows the signed-in player's statement for each event they took part in.
@@ -61,6 +63,9 @@ export function PlayerReceipts({
     (total, [, row]) => total + (row.award?.amount ?? 0),
     0,
   );
+  // What an entry credit is worth: the amount of the credit the player was issued.
+  const credited = events.find(([, row]) => row.fee?.state === "Credited")?.[1]
+    .fee?.amount;
   // One column with the same gap as other pages, so the cards never touch.
   return (
     <div className="grid gap-[18px]">
@@ -77,7 +82,8 @@ export function PlayerReceipts({
         </p>
         {credit && (
           <strong className="gold">
-            R100 entry credit available at your next qualifier check-in
+            {credited ? money(credited) + " " : ""}entry credit available at
+            your next qualifier check-in
           </strong>
         )}
       </Card>
@@ -85,8 +91,8 @@ export function PlayerReceipts({
         <Card className="settingPanel">
           <h2>No receipts yet</h2>
           <p>
-            When an official records your R100 payment or applies your entry
-            credit, the receipt will appear here.
+            When an official records your payment or applies your entry credit,
+            the receipt will appear here.
           </p>
           <Link className="textLink" to="/player/entry">
             My entry
@@ -122,7 +128,10 @@ export function PlayerReceipts({
                     </Link>
                   )}
                   {fee.state === "Refund due" && (
-                    <p>Please collect your R100 refund from the organiser.</p>
+                    <p>
+                      Please collect your {money(fee.amount)} refund from the
+                      organiser.
+                    </p>
                   )}
                   <div className="flex items-start gap-3 min-w-0 border-t border-black pt-4">
                     <ReceiptText size={18} className="shrink-0" aria-hidden />

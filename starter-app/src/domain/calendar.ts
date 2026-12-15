@@ -1,13 +1,25 @@
-// The timing rules for one competition week, from Monday to the Friday finals.
+// The timing rules for one tournament: the registration windows, and every kickoff from its format.
 import { z } from "zod";
+import {
+  defaultFormat,
+  knockoutTimes,
+  minutesOf,
+  moment,
+  roundOf,
+  roundSize,
+  slots as formatSlots,
+  type Format,
+} from "./format";
 
-// Lengths of one day and one hour, in milliseconds.
+// Lengths of one day, one hour and one minute, in milliseconds.
 const day = 86400000,
-  hour = 3600000;
+  hour = 3600000,
+  minute = 60000;
 
-// Works out every deadline and match time for the week that starts on `monday`.
-// It refuses any date that is not a Monday, because the schedule depends on it.
-export function calendar(monday: string) {
+// Works out every deadline and match time for the tournament whose first qualifier week starts on `monday`.
+// It refuses any date that is not a Monday, because the registration windows depend on it.
+// Without a format it uses today's week.
+export function calendar(monday: string, format?: Format) {
   z.iso.date().parse(monday);
 
   // Midnight on the Monday, in South African time (UTC+2).
@@ -18,9 +30,13 @@ export function calendar(monday: string) {
 
   // Helper: a time that is `offset` days after the start, at hour `h`.
   const at = (offset: number, h: number) => start + offset * day + h * hour;
+  const plan = format ?? defaultFormat(monday);
+  const knockouts = knockoutTimes(plan);
+  const last = plan.rounds.at(-1)!;
   return {
     monday,
     start,
+    format: plan,
 
     // Registration windows. Returning players go first, then the public.
     priorityOpen: at(-7, 12),
@@ -32,60 +48,80 @@ export function calendar(monday: string) {
     lock: at(-1, 20),
     nextEarliest: at(14, 0),
 
-    // The eight first-round matches. They play in pairs, two per day.
-    qualifiers: Array.from({ length: 8 }, (_, i) => {
-      // The first match of each day starts at 17:00.
-      const groupStart = at(Math.floor(i / 2), 17);
-      // The second match of the day starts 90 minutes later.
-      const kickoff = groupStart + (i % 2) * 1.5 * hour;
-      return {
-        id: "Q" + (i + 1),
-        groupStart,
-        kickoff,
-        arrival: kickoff + hour / 2,
-      };
-    }),
-    // Friday: the finals day, with its own match times.
-    fridayArrival: at(4, 17),
-    friday: [1050, 1090, 1130, 1170, 1210, 1255, 1300].map(
-      (m) => at(4, 0) + m * 60000,
-    ),
-    playEnd: at(4, 22) + 40 * 60000,
-    venueClose: at(4, 23),
+    // Every qualifier kickoff. A slot holds as many matches as there are tables.
+    // The first match of a day's group starts the group, and a player may arrive up to half an hour late.
+    slots: formatSlots(plan).map((slot, i, all) => ({
+      ...slot,
+      arrival: slot.at + minute * 30,
+      groupStart: all.find((other) => other.date === slot.date)!.at,
+      open: moment(slot.date, "00:00"),
+    })),
+
+    // Every match after the qualifiers: its kickoff, its end and the roll call before the first of the round.
+    knockouts: knockouts.map((k) => ({
+      ...k,
+      arrival:
+        moment(plan.rounds[k.round].date, plan.rounds[k.round].start) -
+        30 * minute,
+      open: moment(k.date, "00:00"),
+    })),
+
+    // The daily stop, and the last moment of the last play day.
+    stop: minutesOf(last.finish),
+    playEnd: moment(last.date, last.finish),
+    venueClose: moment(last.date, "23:00"),
   };
 }
 
 // The shape of the object that calendar() returns.
 export type Calendar = ReturnType<typeof calendar>;
 
+// Where a first-round match plays. A match that has been drawn carries its slot. Before a draw,
+// match n plays in slot n.
+type Placed = { slot?: number };
+
+// When a match starts, ends and when its players must arrive by.
+export function times(c: Calendar, index: number, m?: Placed) {
+  const first = roundSize(c.format, 0);
+  if (index < first) {
+    const slot = c.slots[m?.slot ?? index];
+    return {
+      open: slot.open,
+      arrival: slot.arrival,
+      kickoff: slot.at,
+      end: slot.at + c.format.rounds[0].minutes * minute,
+    };
+  }
+  const k = c.knockouts[index - first];
+  return { open: k.open, arrival: k.arrival, kickoff: k.at, end: k.end };
+}
+
 // When a player can check in for a match, and the last time they can arrive.
-export function arrivalWindow(c: Calendar, index: number) {
-  return {
-    open: c.start + Math.min(4, Math.floor(index / 2)) * day,
-    cutoff: index < 8 ? c.qualifiers[index].arrival : c.fridayArrival,
-  };
+export function arrivalWindow(c: Calendar, index: number, m?: Placed) {
+  const t = times(c, index, m);
+  return { open: t.open, cutoff: t.arrival };
 }
 
 // How long a lag (a short pause in play) lasts: five minutes.
 export const lagDuration = 5 * 60000;
 
-// A lag can only start if all five minutes fit before the daily stop.
-// The daily stop is 22:40 in South African time.
-export function canResumeLag(at: number) {
-  // The full five minutes must fit before the daily 22:40 SAST stop.
-  return (at + 2 * hour) % day <= (22 * 60 + 40) * 60000 - lagDuration;
+// A lag can only start if all five minutes fit before the daily stop, the finish of the last round.
+export function canResumeLag(c: Calendar, at: number) {
+  return (at + 2 * hour) % day <= c.stop * minute - lagDuration;
 }
 
-// The time rules for one match: when it starts, how long it lasts and its last break time.
-export function regulation(c: Calendar, index: number, firstBreak: number) {
-  // Match length in minutes. The last matches are longer.
-  const minutes = index === 14 ? 50 : index >= 12 ? 35 : 30;
-  // Find the kickoff time. The first eight matches are on day one to four.
-  const kickoff = index < 8 ? c.qualifiers[index].kickoff : c.friday[index - 8];
-
-  // The match ends 90 minutes after kickoff, or at the Friday end time.
-  const end =
-    index < 8 ? kickoff + 90 * 60000 : (c.friday[index - 7] ?? c.playEnd);
+// The time rules for one match: when it starts, how long its clock runs and its last break time.
+// The clock runs for the match slot less a ten minute margin, and never more than 30 minutes in the qualifiers.
+export function regulation(
+  c: Calendar,
+  index: number,
+  firstBreak: number,
+  m?: Placed,
+) {
+  const r = roundOf(c.format, index);
+  const slot = c.format.rounds[r].minutes;
+  const minutes = r ? slot - 10 : Math.min(30, slot - 10);
+  const { kickoff, end } = times(c, index, m);
   return {
     kickoff,
     minutes,

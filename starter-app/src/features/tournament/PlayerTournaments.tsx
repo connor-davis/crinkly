@@ -8,7 +8,8 @@ import { Disclosure } from "../../components/Disclosure";
 import { sortTournaments, type Tournament } from "../../app/tournaments";
 import { publicBoard } from "../../app/sessionContext";
 import { calendar } from "../../domain/calendar";
-import { entryFee, finished, places } from "../../domain/tournaments";
+import { dayName, defaultFormat } from "../../domain/format";
+import { finished } from "../../domain/tournaments";
 import { weekDates } from "../../domain/week";
 
 // Formats a moment in South African time, such as "Mon 7 Dec, 12:00".
@@ -25,7 +26,7 @@ const when = (value: number) =>
 // Says whether entries are open right now. Only a tournament in registration can take entries.
 // The worker still decides each entry by the server clock. This line is a guide.
 function entryStatus(t: Tournament, now: number) {
-  const c = calendar(t.monday!);
+  const c = calendar(t.monday!, t.format);
   if (t.phase !== "Registration") return "Entries are closed";
   if (now < c.priorityOpen) return "Entries open " + when(c.priorityOpen);
   if (now <= c.priorityClose)
@@ -41,12 +42,14 @@ function entryStatus(t: Tournament, now: number) {
 
 // One card of facts about a tournament. An open or upcoming one also gets the way in to enter.
 function TournamentCard({ t, past }: { t: Tournament; past?: boolean }) {
-  const week = weekDates(t.monday);
-  const c = calendar(t.monday!);
+  const f = t.format ?? defaultFormat(t.monday!);
+  const week = weekDates(t.monday, f);
+  const c = calendar(t.monday!, f);
   const name = t.name ?? "Tournament";
-  const nights = week.dates
-    .slice(0, 4)
-    .map((d) => d.day.slice(0, 3) + " " + Number(d.date))
+  const short = (date: string) => dayName(date).slice(0, 3);
+  const first = f.rounds[0];
+  const nights = (first.days ?? [first.date])
+    .map((date) => short(date) + " " + Number(date.slice(8)))
     .join(" · ");
   return (
     <Card className="settingPanel" role="group" aria-label={name}>
@@ -57,21 +60,22 @@ function TournamentCard({ t, past }: { t: Tournament; past?: boolean }) {
         <p>
           <strong>Playing week</strong>
           <br />
-          {week.range} (Mon to Fri)
+          {week.range} ({short(first.date)} to {short(f.rounds.at(-1)!.date)})
         </p>
       </div>
       <p>
         <strong>Qualifier nights</strong>
         <br />
-        {nights} · from 17:00
+        {nights} · from {first.start}
         <br />
-        Finals Friday
+        Finals {dayName(f.rounds.at(-1)!.date)}
       </p>
       <div className="flex items-start gap-3">
         <Banknote size={18} className="shrink-0" aria-hidden />
         <p>
           <strong>Entry fee</strong>
-          <br />R{entryFee} cash
+          <br />
+          {f.fee ? "R" + f.fee + " cash" : "Free"}
         </p>
       </div>
       <div className="flex items-start gap-3">
@@ -89,7 +93,7 @@ function TournamentCard({ t, past }: { t: Tournament; past?: boolean }) {
         <p>
           <strong>Spaces</strong>
           <br />
-          {places} places, plus a reserve list
+          {f.places} places, plus a reserve list
         </p>
       </div>
       {past ? (

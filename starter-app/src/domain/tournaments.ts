@@ -1,5 +1,6 @@
 // Rules about how tournaments share the calendar.
 import { calendar } from "./calendar";
+import type { Format } from "./format";
 
 // The parts of a tournament the overlap check needs.
 export type Slot = {
@@ -7,19 +8,21 @@ export type Slot = {
   monday: string;
   // True when the organiser lets other tournaments share these dates.
   allowOverlap: boolean;
+  // The tournament's format, which sets its last play day.
+  format?: Format;
 };
 
 // The time a tournament takes up: from priority registration opening
 // until the venue closes on finals night.
-export function window(monday: string) {
-  const c = calendar(monday);
+export function window(monday: string, format?: Format) {
+  const c = calendar(monday, format);
   return { from: c.priorityOpen, to: c.venueClose };
 }
 
 // True when two tournaments take up some of the same time.
-export function sharesDates(a: string, b: string) {
-  const x = window(a);
-  const y = window(b);
+export function sharesDates(a: Slot, b: Slot) {
+  const x = window(a.monday, a.format);
+  const y = window(b.monday, b.format);
   return x.from < y.to && y.from < x.to;
 }
 
@@ -28,8 +31,7 @@ export function sharesDates(a: string, b: string) {
 export function blocker<T extends Slot>(next: Slot, others: T[]) {
   return others.find(
     (other) =>
-      sharesDates(next.monday, other.monday) &&
-      !(next.allowOverlap && other.allowOverlap),
+      sharesDates(next, other) && !(next.allowOverlap && other.allowOverlap),
   );
 }
 
@@ -48,7 +50,3 @@ export function tournamentId(monday: string, key: string) {
 
 // The pattern every tournament id must follow.
 export const tournamentIdPattern = /^\d{4}-\d\d-\d\d-[0-9a-f]{6}$/;
-
-// The cash entry fee in rand, and how many players get a place. Everyone else waits as a reserve.
-export const entryFee = 100;
-export const places = 16;

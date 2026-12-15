@@ -51,7 +51,8 @@ import { calendar } from "../domain/calendar";
 import { erasedFingerprint, erasureBlock } from "../domain/erasure";
 import { runErasure } from "./erasure";
 import { rebuild, topTen } from "../domain/standings";
-import { operationsView } from "../domain/operations";
+import { firstMatch, operationsView } from "../domain/operations";
+import { roundSize, slots } from "../domain/format";
 import {
   prepareWarnings,
   verifyWarnings,
@@ -547,9 +548,15 @@ export async function processRequest(
           (clubWide ||
             before.revision === cmd.revision ||
             (role === "player" &&
-              (["join", "confirm", "respond", "settlementChoice"].includes(
-                a.kind,
-              ) ||
+              ((
+                [
+                  "join",
+                  "confirm",
+                  "respond",
+                  "settlementChoice",
+                  "cantMakeIt",
+                ] as string[]
+              ).includes(a.kind) ||
                 (a.kind === "swap" &&
                   before.phase === "Playing" &&
                   before.playerRevisions?.[uid] === cmd.revision)))),
@@ -597,7 +604,7 @@ export async function processRequest(
             original.get("action.kind") === "prepay" &&
               original.get("action.reference") === a.reference &&
               original.get("week") === before.monday &&
-              prior.get("amount") === 100,
+              prior.get("amount") === before.format.fee,
             "The original payment could not be verified. Check the ledger.",
           );
           tx.update(ref, {
@@ -699,7 +706,7 @@ export async function processRequest(
           requireState(
             advance.get("player") === p.player &&
               advance.get("week") === before.monday &&
-              advance.get("amount") === 100 &&
+              advance.get("amount") === before.format.fee &&
               p.state === "Received",
             "Verify both advance receipts before approving this exchange.",
           );
@@ -1028,7 +1035,7 @@ export async function processRequest(
         forget: "Removal confirmed",
         attendance:
           a.kind === "attendance" && a.cashReceived
-            ? "R100 received and arrival recorded"
+            ? "R" + before.format.fee + " received and arrival recorded"
             : "Arrival recorded",
         swap: "Swap requested",
         respond: "Swap response",
@@ -1044,6 +1051,9 @@ export async function processRequest(
             : "Left reserve list",
         cancel: "Tournament cancelled",
         refund: "Cash returned",
+        approveRefund: "Refund approved",
+        declineRefund: "Refund declined, fee kept by the bar",
+        cantMakeIt: "Player cannot make it",
         incident: "Incident reported",
         resolve: "Incident reviewed",
         rebuild: "Ratings verified",
@@ -1065,7 +1075,7 @@ export async function processRequest(
         approve: "Result approved",
         finish: "Cash reconciled",
         check: "Attendance recorded",
-        cash: "R100 received",
+        cash: "R" + before.format.fee + " received",
         frame: "Frame recorded",
       };
 
@@ -1078,7 +1088,7 @@ export async function processRequest(
               " · " +
               before.fixtures[a.fixture][a.side]
             : a.kind === "prepay"
-              ? before.fixtures[Math.floor(a.seat / 2)].id +
+              ? before.fixtures[firstMatch(before, a.seat)].id +
                 " · " +
                 before.entries.find((e) => e.player === before.seats[a.seat])
                   ?.name
@@ -1175,7 +1185,7 @@ export async function processRequest(
         tx.set(registry, {
           week: after.monday,
           player: after.seats[a.seat],
-          amount: 100,
+          amount: after.format.fee,
           operation: id,
           at: serverTimestamp(),
         });
@@ -1266,7 +1276,7 @@ export async function processRequest(
       // A new tournament opens its registration window from the calendar for its Monday.
       // The window closes once the tournament leaves registration.
       if (a.kind === "create") {
-        const c = calendar(after.monday);
+        const c = calendar(after.monday, after.format);
         tx.set(doc(db, registrationPath(target!)), {
           monday: after.monday,
           open: true,
@@ -1274,6 +1284,8 @@ export async function processRequest(
           priorityClose: Timestamp.fromMillis(c.priorityClose),
           publicOpen: Timestamp.fromMillis(c.publicOpen),
           close: Timestamp.fromMillis(c.close),
+          // The qualifier slot ids a player may tick, one per kickoff.
+          slots: slots(after.format).map((_, i) => "Q" + (i + 1)),
         });
       } else if (window?.get("open") === true && after.phase !== "Registration")
         tx.update(doc(db, registrationPath(target!)), { open: false });
@@ -1509,7 +1521,7 @@ export async function checkPublication(
     ) {
       const pos = saved.get("action.fixture");
       const side = saved.get("action.side") as "a" | "b";
-      const seat = pos * 2 + (side === "b" ? 1 : 0);
+      const seat = current.fixtures[pos].seats[side === "b" ? 1 : 0];
       const name = current.fixtures[pos][side];
       requireState(
         current.payments?.some(
@@ -1523,7 +1535,8 @@ export async function checkPublication(
               ? p.state !== "Received"
               : p.state === "Received"),
         ) &&
-          (current.current >= 8 || current.attendance[name] === true),
+          (current.current >= roundSize(current.format, 0) ||
+            current.attendance[name] === true),
         "The cash receipt and arrival do not match.",
       );
     }
@@ -1534,7 +1547,7 @@ export async function checkPublication(
       const advance = await tx.get(doc(db, "advanceReceipts/" + key));
       requireState(
         advance.get("operation") === id &&
-          advance.get("amount") === 100 &&
+          advance.get("amount") === current.format.fee &&
           advance.get("week") === saved.get("week") &&
           (current.monday !== saved.get("week") ||
             current.payments?.some(
@@ -1556,19 +1569,20 @@ export function publicBoard(event: State) {
     name: event.name || undefined,
     monday: event.monday || undefined,
     phase: event.phase,
+    format: event.format,
     // Early phases show no matches. In confirmation, declined seats show as open places.
     matches: ["Registration", "Draw review", "Cancelled"].includes(event.phase)
       ? []
       : event.phase === "Confirmation" && event.declines?.length
         ? event.fixtures.map((m, i) =>
-            i >= 8
+            i >= roundSize(event.format, 0)
               ? m
               : {
                   ...m,
-                  a: event.declines!.includes(event.seats[i * 2])
+                  a: event.declines!.includes(event.seats[m.seats[0]])
                     ? "Open place"
                     : m.a,
-                  b: event.declines!.includes(event.seats[i * 2 + 1])
+                  b: event.declines!.includes(event.seats[m.seats[1]])
                     ? "Open place"
                     : m.b,
                 },

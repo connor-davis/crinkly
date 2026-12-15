@@ -11,6 +11,14 @@ import { timed } from "../../app/firebase";
 import { playerName, type Desk } from "../../domain/desk";
 import { calendar } from "../../domain/calendar";
 import { weekDates } from "../../domain/week";
+import {
+  addDays,
+  dayName,
+  minutesOf,
+  moment,
+  timeOf,
+} from "../../domain/format";
+import { formatOf } from "../operations/OpsShared";
 import { deadline } from "../matches/matchTime";
 import { useEventTime } from "./tournamentTime";
 import type { Send } from "./tournamentShared";
@@ -33,13 +41,29 @@ export function Entry({
     [slots, setSlots] = useState<number[]>([]),
     [friday, setFriday] = useState(false),
     [preferred, prefer] = useState(""),
-    [release, ask] = useState(false);
+    [release, ask] = useState(false),
+    [cant, askCant] = useState(false);
 
   // Current time, and the deadlines that decide which buttons show.
   const now = useEventTime(d);
-  const dates = d.monday ? calendar(d.monday) : undefined;
+  const format = formatOf(d);
+  const fee = "R" + format.fee;
+  const dates = d.monday ? calendar(d.monday, format) : undefined;
   const expired = timed && !d.accepted && !!d.confirmBy && now > d.confirmBy;
   const closed = timed && !!dates && now >= dates.swapDeadline;
+
+  // A player with an upcoming first-round match and no attendance can still say they cannot come.
+  // The answer is due on the day before the match.
+  const mine = d.fixtures.find((m) => m.id === d.seat);
+  const cantMakeIt =
+    !!mine &&
+    mine.slot !== undefined &&
+    !!dates &&
+    ["Confirmation", "Playing"].includes(d.phase) &&
+    mine.status === "Scheduled" &&
+    d.attendance[d.entry ?? ""] === undefined &&
+    (!timed ||
+      now < moment(addDays(dates.slots[mine.slot].date, -1), format.answerBy));
 
   // Stop early if the tournament is cancelled or has ended for this player.
   if (d.phase === "Cancelled")
@@ -106,8 +130,8 @@ export function Entry({
               {d.myPaid
                 ? "Entry fee received"
                 : d.myCredit
-                  ? "Your R100 credit will apply at qualifier check-in"
-                  : "R100 cash due before check-in"}
+                  ? "Your " + fee + " credit will apply at qualifier check-in"
+                  : fee + " cash due before check-in"}
             </p>
             <Link className="textLink" to="/player/fixtures">
               My fixtures <ChevronRight size={16} />
@@ -180,6 +204,31 @@ export function Entry({
             </>
           )
         )}
+        {cantMakeIt && !offline && (
+          <>
+            {!cant ? (
+              <Button variant="ghost" onClick={() => askCant(true)}>
+                I can’t make it
+              </Button>
+            ) : (
+              <>
+                <p>
+                  Your place will go to a reserve. You cannot undo this
+                  decision.
+                </p>
+                <Button
+                  variant="outline"
+                  onClick={() => send({ kind: "cantMakeIt" })}
+                >
+                  Confirm I can’t make it
+                </Button>
+                <Button variant="ghost" onClick={() => askCant(false)}>
+                  Go back
+                </Button>
+              </>
+            )}
+          </>
+        )}
       </>
     );
 
@@ -209,6 +258,12 @@ export function Entry({
 
   // Live check of the typed public name, so a bad name is flagged before submit.
   const validName = playerName.safeParse(name).success;
+
+  // The label of each qualifier slot, such as "Mon 17:00".
+  const slotName = (i: number) => {
+    const slot = dates.slots[i];
+    return dayName(slot.date).slice(0, 3) + " " + slot.time;
+  };
 
   // The sign-up form for a player with no place yet.
   return (
@@ -247,16 +302,15 @@ export function Entry({
       </p>
       <p>Choose every slot you can attend.</p>
       <div className="slotGrid">
-        {calendar(d.monday).qualifiers.map((q, i) => (
-          <Label key={q.id} className="choice">
+        {dates.slots.map((_, i) => (
+          <Label key={i} className="choice">
             <Checkbox
               checked={slots.includes(i)}
               onCheckedChange={(v) =>
                 setSlots(v ? [...slots, i] : slots.filter((x) => x !== i))
               }
             />
-            {q.id} · {["Mon", "Tue", "Wed", "Thu"][Math.floor(i / 2)]}{" "}
-            {i % 2 ? "18:30" : "17:00"}
+            {slotName(i)}
           </Label>
         ))}
       </div>
@@ -271,13 +325,7 @@ export function Entry({
               { value: "", label: "No preference" },
               ...slots.map((i) => ({
                 value: String(i),
-                label:
-                  "Q" +
-                  (i + 1) +
-                  " · " +
-                  ["Mon", "Tue", "Wed", "Thu"][Math.floor(i / 2)] +
-                  " " +
-                  (i % 2 ? "18:30" : "17:00"),
+                label: slotName(i),
               })),
             ]}
           />
@@ -288,7 +336,8 @@ export function Entry({
           checked={friday}
           onCheckedChange={(v) => setFriday(v === true)}
         />
-        I can check in on Friday by 17:00
+        I can check in on {dayName(format.rounds[1].date)} by{" "}
+        {timeOf(minutesOf(format.rounds[1].start) - 30)}
       </Label>
       <Button
         disabled={offline || !friday || !slots.length || !validName}
@@ -297,7 +346,7 @@ export function Entry({
             kind: "join",
             slots,
             name,
-            friday: true,
+            knockouts: true,
             ...(preferred && slots.includes(Number(preferred))
               ? { preferred: Number(preferred) }
               : {}),

@@ -7,6 +7,7 @@ import { demoBoard, demoTournament, roles } from "../src/app/demo";
 import { eventPath, memberPath, boardPath } from "../src/app/paths";
 import assert from "node:assert/strict";
 import { calendar } from "../src/domain/calendar";
+import { defaultFormat, slots } from "../src/domain/format";
 import { Timestamp } from "firebase-admin/firestore";
 
 // True when the script is seeding the separate test emulators.
@@ -114,6 +115,7 @@ if (!snap.exists) {
     priorityClose: Timestamp.fromMillis(c.priorityClose),
     publicOpen: Timestamp.fromMillis(c.publicOpen),
     close: Timestamp.fromMillis(c.close),
+    slots: slots(defaultFormat(c.monday)).map((_, i) => "Q" + (i + 1)),
   });
   // The member profiles are shared with the main demo, so they are merged, not created.
   batch.set(

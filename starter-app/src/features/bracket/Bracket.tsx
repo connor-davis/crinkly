@@ -1,5 +1,6 @@
 // The tournament bracket: match boxes, player marks, the round tabs and the prize chart.
 import { eventPrizes } from "../../domain/desk";
+import { dayName, stages } from "../../domain/format";
 import { Button } from "../../components/ui/button";
 import { PublicView } from "../../domain/week";
 import { useState, useRef, useContext } from "react";
@@ -11,7 +12,8 @@ import {
   Medal,
   Trophy,
 } from "lucide-react";
-import { stages, type Match } from "../../app/model";
+import type { Match } from "../../app/model";
+import { publicBoard } from "../../app/sessionContext";
 import "./bracket.css";
 import { ScrollArea } from "../../components/ui/scroll-area";
 
@@ -120,7 +122,7 @@ export function Bout({ m }: { m: Match }) {
   );
 }
 
-// The bracket tree. It shows Friday only or all rounds, and scrolls sideways between rounds.
+// The bracket tree. It shows the knockout day only or all rounds, and scrolls sideways between rounds.
 // The tv flag gives a bigger title and hides the view buttons for the screen.
 export function Bracket({
   matches,
@@ -132,10 +134,15 @@ export function Bracket({
   tv?: boolean;
 }) {
   const RoundTitle = full || tv ? "h2" : "h3";
+  const { format } = useContext(publicBoard);
   const [all, setAll] = useState(full);
   const [round, setRound] = useState(0);
   const scroll = useRef<HTMLDivElement>(null);
-  const rounds = stages.slice(all ? 0 : 1);
+  const every = stages(format);
+  const rounds = every.slice(all ? 0 : 1);
+  // The knockout view is named after its day, or "Knockouts" when they run over several days.
+  const days = new Set(format.rounds.slice(1).map((r) => r.date));
+  const knockouts = days.size === 1 ? dayName([...days][0]) : "Knockouts";
 
   // Scrolls the tree to round i and marks that round as the current one.
   function move(i: number) {
@@ -162,7 +169,7 @@ export function Bracket({
         )}
         {!tv && (
           <div className="mode" aria-label="Bracket view">
-            {["Friday", "All rounds"].map((label, i) => (
+            {[knockouts, "All rounds"].map((label, i) => (
               <Button
                 variant="plain"
                 type="button"
@@ -227,7 +234,10 @@ export function Bracket({
           },
         }}
       >
-        <div className="tree">
+        <div
+          className="tree"
+          style={{ "--rounds": rounds.length } as React.CSSProperties}
+        >
           {rounds.map(({ name, ids }, r) => (
             <div className="round" data-current={r === round} key={name}>
               <RoundTitle>
@@ -251,10 +261,7 @@ export function Bracket({
                         </div>
                         {[0, 1].map((n) => {
                           const prev =
-                            stages[
-                              stages.findIndex((stage) => stage.name === name) -
-                                1
-                            ];
+                            every[every.findIndex((s) => s.name === name) - 1];
                           const label = prev
                             ? prev.ids[i * 2 + n] + " winner"
                             : "Open place";
@@ -340,8 +347,16 @@ export function PrizeChart({
   final?: Match;
 }) {
   const example = currentPot === undefined;
-  const pot = currentPot ?? 16 * 100;
-  const { champion, runnerUp } = eventPrizes(pot, final);
+  const { format } = useContext(publicBoard);
+  const pot =
+    currentPot ??
+    format.places *
+      (format.fee - Math.round((format.fee * format.venueCut) / 100));
+  const { champion, runnerUp, semi, quarter } = eventPrizes(
+    pot,
+    format.split,
+    final,
+  );
   const walkover = final?.outcome === "Walkover";
 
   // An abandoned final means no prizes, so show a short message instead of the chart.
@@ -413,13 +428,37 @@ export function PrizeChart({
               <b>{rand(runnerUp)}</b>
             </div>
           )}
+          {/* Third and fourth share their prize, as do the quarter-final losers. */}
+          {format.split.length > 2 && (
+            <div>
+              <span>
+                <Medal size={14} /> 3rd and 4th, each
+              </span>
+              <b>{rand(semi)}</b>
+            </div>
+          )}
+          {format.split.length > 4 && (
+            <div>
+              <span>
+                <Medal size={14} /> 5th, each
+              </span>
+              <b>{rand(quarter)}</b>
+            </div>
+          )}
         </div>
       </div>
       <p>
         {walkover
           ? "The champion receives the full retained pot. There is no runner-up."
           : example
-            ? "Example with 16 players paying R100 each."
+            ? "Example with " +
+              format.places +
+              " players paying R" +
+              format.fee +
+              " each" +
+              (format.venueCut
+                ? ", less the venue's " + format.venueCut + "%."
+                : ".")
             : "Based on entry fees received, less refunds."}
       </p>
     </section>

@@ -34,7 +34,7 @@ export function TournamentList({
                 <strong>{t.name ?? "Tournament"}</strong>
                 <small>
                   {" "}
-                  · {weekDates(t.monday!).range} · {t.phase}
+                  · {weekDates(t.monday!, t.format).range} · {t.phase}
                 </small>
               </span>
               <ChevronRight size={16} aria-hidden />

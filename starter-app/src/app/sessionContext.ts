@@ -2,6 +2,8 @@
 import { createContext } from "react";
 import type { Profile } from "../features/account/Account";
 import type { Role } from "./demo";
+import { defaultFormat, type Format } from "../domain/format";
+import { upcomingMonday } from "../domain/week";
 import type { Match } from "./model";
 import type { Tournament } from "./tournaments";
 
@@ -23,6 +25,8 @@ export const publicBoard = createContext<{
   matches?: Match[];
   phase?: string;
   monday?: string;
+  // The format of the selected tournament, or today's week when it has none.
+  format: Format;
   // The selected tournament's id (the featured one unless "?t=" names another), and every published tournament. Loaded is false until the first answer.
   tournament?: string;
   tournaments?: Tournament[];
@@ -30,4 +34,4 @@ export const publicBoard = createContext<{
   paused?: boolean;
   cached?: boolean;
   error?: boolean;
-}>({});
+}>({ format: defaultFormat(upcomingMonday()) });

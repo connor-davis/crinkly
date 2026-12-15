@@ -1,5 +1,13 @@
 // Match schedule, match detail and playing rules pages, with their filters and status badges.
-import { bestOf } from "../../app/model";
+import {
+  bestOf,
+  ids,
+  minutesOf,
+  roundOf,
+  timeOf,
+  type Format,
+} from "../../domain/format";
+import { publicBoard } from "../../app/sessionContext";
 import { Week, PublicView } from "../../domain/week";
 import { useContext, useId } from "react";
 import { Label } from "../../components/ui/label";
@@ -30,21 +38,21 @@ import { Button } from "../../components/ui/button";
 import type { Match } from "../../app/model";
 import "./match-pages.css";
 
-// The four rounds, in order. The round filter uses this list.
-const rounds = ["Qualifier", "Quarter-final", "Semi-final", "Final"] as const;
+// The round names in order, in the singular. The round filter uses this list.
+const roundNames = (format: Format) =>
+  format.rounds.map((r) => r.name.replace(/s$/, ""));
 
-// Works out the round name from a match id, such as QF1 or Final.
-function roundOf(id: string) {
-  if (id === "Final") return "Final";
-  if (id.startsWith("QF")) return "Quarter-final";
-  if (id.startsWith("SF")) return "Semi-final";
-  return "Qualifier";
-}
+// The index of the round a match id belongs to, such as 0 for Q1 or the last for Final.
+const roundIndex = (format: Format, id: string) =>
+  roundOf(format, ids(format).indexOf(id));
 
 // Turns a match id into text such as "Best of 5".
-function formatOf(id: string) {
-  return "Best of " + bestOf(id);
+function formatOf(format: Format, id: string) {
+  return "Best of " + bestOf(format, id);
 }
+
+// Where a round is played: "Table 1", or the number of tables when there are several.
+const tablesOf = (n: number) => (n === 1 ? "Table 1" : n + " tables");
 
 // Small badge that shows a match's status, such as Scheduled or Approved.
 function Status({ status }: { status: Match["status"] }) {
@@ -101,6 +109,8 @@ export function Schedule({ matches }: { matches: Match[] }) {
   const [day, setDay] = useState("all");
   const [round, setRound] = useState("all");
   const { dates, range } = useContext(Week);
+  const { format } = useContext(publicBoard);
+  const rounds = roundNames(format);
 
   // Keep only the days and fixtures that match the filters, in time order.
   const groups = dates
@@ -111,7 +121,7 @@ export function Schedule({ matches }: { matches: Match[] }) {
         .filter(
           (match) =>
             match.day === date.day &&
-            (round === "all" || roundOf(match.id) === round),
+            (round === "all" || rounds[roundIndex(format, match.id)] === round),
         )
         .sort(
           (a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id),
@@ -131,7 +141,10 @@ export function Schedule({ matches }: { matches: Match[] }) {
             <CalendarDays size={16} aria-hidden="true" /> {range}
           </p>
           <h1>Match Schedule</h1>
-          <p className="mp-subtitle">Table 1 · Johannesburg time (SAST)</p>
+          <p className="mp-subtitle">
+            {tablesOf(Math.max(...format.rounds.map((r) => r.tables)))} ·
+            Johannesburg time (SAST)
+          </p>
         </div>
         <Button asChild variant="outline">
           <Link to="/bracket">
@@ -154,7 +167,7 @@ export function Schedule({ matches }: { matches: Match[] }) {
           >
             <span>All dates</span>
             <b>
-              {Number(dates[0].date)}–{Number(dates[4].date)}
+              {Number(dates[0].date)}–{Number(dates.at(-1)!.date)}
             </b>
           </Button>
           {dates.map((date) => (
@@ -204,7 +217,9 @@ export function Schedule({ matches }: { matches: Match[] }) {
                   </span>
                 </h2>
                 <span>
-                  {groupDay === "Friday" ? "Championship rounds" : "Qualifiers"}
+                  {fixtures.some((m) => roundIndex(format, m.id))
+                    ? "Championship rounds"
+                    : "Qualifiers"}
                 </span>
               </div>
               <ul>
@@ -260,6 +275,7 @@ export function MatchDetail({
   matchId: string;
 }) {
   const { dates } = useContext(Week);
+  const { format } = useContext(publicBoard);
   const match = matches.find((item) => item.id === matchId);
 
   // Show a clear message instead of a blank page when the match id is unknown.
@@ -280,10 +296,16 @@ export function MatchDetail({
   }
 
   // Facts about this match, worked out once before the page is drawn.
-  const round = roundOf(match.id);
+  const r = roundIndex(format, match.id);
+  const round = roundNames(format)[r];
+  const final = match.id === "Final";
   const date = dates.find((date) => date.day === match.day);
-  const qualifier = round === "Qualifier";
-  const arrival = qualifier ? arrivalDeadline(match.time) : "17:00";
+  const qualifier = r === 0;
+  const bye = match.outcome === "Bye";
+  // Later rounds check in half an hour before the round starts.
+  const arrival = qualifier
+    ? arrivalDeadline(match.time)
+    : timeOf(minutesOf(format.rounds[r].start) - 30);
   const scored =
     match.status !== "Scheduled" &&
     match.outcome !== "Vacancy" &&
@@ -310,9 +332,7 @@ export function MatchDetail({
           <p className="mp-kicker">
             <Trophy size={16} aria-hidden="true" /> {round}
           </p>
-          <h1>
-            {match.id === "Final" ? "Championship Final" : `Match ${match.id}`}
-          </h1>
+          <h1>{final ? "Championship Final" : `Match ${match.id}`}</h1>
         </div>
         <Button asChild variant="outline">
           <Link to="/bracket">
@@ -327,7 +347,7 @@ export function MatchDetail({
           <span>
             {match.legacyBestOf
               ? "Best of 5 · previous format"
-              : formatOf(match.id)}
+              : formatOf(format, match.id)}
           </span>
         </div>
         <div className="mp-duel">
@@ -362,11 +382,11 @@ export function MatchDetail({
             <span>
               <Trophy size={16} aria-hidden="true" />
               {match.outcome === "Vacancy"
-                ? round === "Final"
+                ? final
                   ? "Competition abandoned · No title or prizes"
                   : "Vacancy confirmed"
                 : winner
-                  ? `${winner} ${round === "Final" ? "wins the championship" : "advances"}${round === "Final" && match.outcome === "Walkover" ? " · No runner-up" : ""}`
+                  ? `${winner} ${final ? "wins the championship" : "advances"}${final && match.outcome === "Walkover" ? " · No runner-up" : ""}`
                   : "Approved result"}
             </span>
           )}
@@ -387,19 +407,27 @@ export function MatchDetail({
           <div>
             <Clock3 size={19} aria-hidden="true" />
             <dt>Scheduled start</dt>
-            <dd>{match.time} SAST · Table 1</dd>
+            <dd>
+              {bye
+                ? "Bye"
+                : match.time + " SAST · " + tablesOf(format.rounds[r].tables)}
+            </dd>
           </div>
           <div>
             <UsersRound size={19} aria-hidden="true" />
             <dt>Check-in</dt>
             <dd>
-              {arrival
-                ? `By ${arrival} SAST`
-                : "30 minutes after scheduled start"}
+              {bye
+                ? "Not needed"
+                : arrival
+                  ? `By ${arrival} SAST`
+                  : "30 minutes after scheduled start"}
               <small>
-                {qualifier
-                  ? "30-minute arrival grace"
-                  : "All eight qualifier winners · No grace period"}
+                {bye
+                  ? "A bye goes straight through"
+                  : qualifier
+                    ? "30-minute arrival grace"
+                    : "Winners of the previous round · No grace period"}
               </small>
             </dd>
           </div>

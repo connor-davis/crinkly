@@ -25,6 +25,7 @@ import {
   tournamentPath,
 } from "../src/app/paths";
 import { calendar } from "../src/domain/calendar";
+import { defaultFormat, slots } from "../src/domain/format";
 import { tournamentId } from "../src/domain/tournaments";
 
 // Two tournaments, with ids in the real format.
@@ -303,6 +304,7 @@ it("lets the worker open a registration window on create and close it when regis
       priorityClose: at(c.priorityClose),
       publicOpen: at(c.publicOpen),
       close: at(c.close),
+      slots: slots(defaultFormat(monday)).map((_, i) => "Q" + (i + 1)),
       ...change,
     });
     const pendingAt = Timestamp.now();
@@ -371,6 +373,8 @@ it("lets the worker open a registration window on create and close it when regis
         revision,
         lastOperation: id,
         pot: 0,
+        bar: 0,
+        format: defaultFormat(monday),
         fixtures: [],
       });
       extra(batch);

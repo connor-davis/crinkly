@@ -1,7 +1,14 @@
 // Shared demo calendar, Johannesburg date formatting and fixture helpers for the operations workspaces.
-import { winsRequired } from "../../app/model";
 import type { Match } from "../../app/model";
 import { calendar } from "../../domain/calendar";
+import {
+  ids,
+  minutesOf,
+  race,
+  roundOf,
+  timeOf,
+  type Format,
+} from "../../domain/format";
 
 // A fixed demo date, so the sample screens show the same schedule every time.
 export const demoCalendar = calendar("2027-02-08");
@@ -20,15 +27,23 @@ const formatter = new Intl.DateTimeFormat("en-ZA", {
 // Turns a timestamp into a short local date and time for display.
 export const localDate = (value: number) => formatter.format(value);
 
-// True for the first-round qualifier fixtures, Q1 to Q8.
-export const isQualifier = (match: Match) => /^Q[1-8]$/.test(match.id);
+// True for the first-round qualifier fixtures.
+export const isQualifier = (match: Match, format: Format) =>
+  roundOf(format, ids(format).indexOf(match.id)) === 0;
 
 // How many frames a player must win to take the match. The fixture id sets this.
-export const raceTo = (match: Match) => winsRequired(match.id);
+export const raceTo = (match: Match, format: Format) => race(format, match.id);
 
-// The check-in time for a match. Friday is always 17:00 with no grace period.
-export const arrival = (match: Match) =>
-  match.day === "Friday" ? "17:00" : match.time === "17:00" ? "17:30" : "19:00";
+// The check-in time for a match. A qualifier gets 30 minutes of grace. Later rounds
+// check in half an hour before the round starts, with no grace period.
+export const arrival = (match: Match, format: Format) =>
+  isQualifier(match, format)
+    ? timeOf(minutesOf(match.time) + 30)
+    : timeOf(
+        minutesOf(
+          format.rounds[roundOf(format, ids(format).indexOf(match.id))].start,
+        ) - 30,
+      );
 
 // The reasons an abnormal frame can be ruled. The first entry is a blank prompt.
 export const abnormalReasons = [

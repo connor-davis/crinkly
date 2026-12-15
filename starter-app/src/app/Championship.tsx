@@ -9,9 +9,19 @@ import { Leaderboard } from "../features/bracket/Leaderboard";
 import { Bracket, Mark, PrizeChart } from "../features/bracket/Bracket";
 import { snapshot } from "../domain/desk";
 import { Week } from "../domain/week";
+import {
+  bestOf,
+  dayName,
+  minutesOf,
+  roundSize,
+  slots,
+  stages,
+  timeOf,
+  type Format,
+} from "../domain/format";
 import { eventPath } from "./paths";
 import { useRecord } from "./firebase";
-import { areas, bestOf, type Match } from "./model";
+import { areas, type Match } from "./model";
 import { session, publicBoard } from "./sessionContext";
 import { Live, WithMatches } from "./MatchWidgets";
 
@@ -100,8 +110,23 @@ function NextUp({ matches }: { matches: Match[] }) {
   );
 }
 
-// The four rounds from qualifiers to the final, with player counts and match lengths.
-function Road() {
+// The qualifier days as "Mon – Thu", and the kickoff times of one day as "17:00 & 18:30".
+const short = (date: string) => dayName(date).slice(0, 3);
+const qualifierDays = (f: Format) => {
+  const days = f.rounds[0].days ?? [f.rounds[0].date];
+  return days.length > 1
+    ? short(days[0]) + " – " + short(days[days.length - 1])
+    : short(days[0]);
+};
+const qualifierTimes = (f: Format) =>
+  slots(f)
+    .filter((s) => s.date === f.rounds[0].date)
+    .map((s) => s.time)
+    .join(" & ");
+
+// The rounds from qualifiers to the final, with player counts and match lengths.
+function Road({ format }: { format: Format }) {
+  const rounds = stages(format);
   return (
     <section className="road">
       <div className="flex items-center justify-between gap-3">
@@ -111,36 +136,33 @@ function Road() {
         </Link>
       </div>
       <div className="steps">
-        {["Qualifiers", "Quarter-finals", "Semi-finals", "Final"].map(
-          (label, i) => (
-            <div key={label}>
-              <svg viewBox="0 0 116 54" aria-hidden="true">
-                {[0, 1].map((j) => (
-                  <g key={j}>
-                    <circle
-                      cx="13"
-                      cy={11 + j * 32}
-                      r="9"
-                      fill={i === 3 ? "#e6bb52" : "#505259"}
-                    />
-                    <path
-                      d={"M23 " + (11 + j * 32) + " H54 V27 H90"}
-                      pathLength="1"
-                      style={{ animationDelay: i * 0.22 + "s" }}
-                    />
-                  </g>
-                ))}
-                <circle cx="101" cy="27" r="11" fill="#e6bb52" />
-                <circle cx="101" cy="27" r="6" fill="#191919" />
-              </svg>
-              <strong>{label}</strong>
-              <span>
-                {[16, 8, 4, 2][i]} players · Best of{" "}
-                {bestOf(["Q1", "QF1", "SF1", "Final"][i])}
-              </span>
-            </div>
-          ),
-        )}
+        {rounds.map(({ name, ids }, i) => (
+          <div key={name}>
+            <svg viewBox="0 0 116 54" aria-hidden="true">
+              {[0, 1].map((j) => (
+                <g key={j}>
+                  <circle
+                    cx="13"
+                    cy={11 + j * 32}
+                    r="9"
+                    fill={i === rounds.length - 1 ? "#e6bb52" : "#505259"}
+                  />
+                  <path
+                    d={"M23 " + (11 + j * 32) + " H54 V27 H90"}
+                    pathLength="1"
+                    style={{ animationDelay: i * 0.22 + "s" }}
+                  />
+                </g>
+              ))}
+              <circle cx="101" cy="27" r="11" fill="#e6bb52" />
+              <circle cx="101" cy="27" r="6" fill="#191919" />
+            </svg>
+            <strong>{name}</strong>
+            <span>
+              {ids.length * 2} players · Best of {bestOf(format, ids[0])}
+            </span>
+          </div>
+        ))}
       </div>
     </section>
   );
@@ -205,7 +227,7 @@ function CurrentPrizes() {
 // The championship overview: the cover, the live match, the bracket, and a side rail with progress, fixtures, leaderboard and prizes.
 export function Championship() {
   const { range, scheduled } = useContext(Week);
-  const { phase } = useContext(publicBoard);
+  const { phase, format } = useContext(publicBoard);
   const { role, installed, installError, uid } = useContext(session);
 
   if (installed === undefined)
@@ -254,7 +276,8 @@ export function Championship() {
                     Championship
                   </h1>
                   <p>
-                    Crinkly Waterfall <i /> 16 players <i /> Singles
+                    Crinkly Waterfall <i /> {format.places} players <i />{" "}
+                    Singles
                   </p>
                 </div>
               </section>
@@ -303,13 +326,15 @@ export function Championship() {
                   </Button>
                 </div>
               )}
-              {!matches.length && <Road />}
+              {!matches.length && <Road format={format} />}
               {matches.length > 0 && (
                 <Bracket
                   matches={matches}
                   full={
                     phase === "Playing" &&
-                    matches.slice(0, 8).some((m) => m.status !== "Approved")
+                    matches
+                      .slice(0, roundSize(format, 0))
+                      .some((m) => m.status !== "Approved")
                   }
                 />
               )}
@@ -323,16 +348,20 @@ export function Championship() {
                   <h2>Playing schedule</h2>
                   <dl>
                     <div>
-                      <dt>Mon – Thu · Qualifiers</dt>
-                      <dd>17:00 & 18:30</dd>
+                      <dt>{qualifierDays(format)} · Qualifiers</dt>
+                      <dd>{qualifierTimes(format)}</dd>
                     </div>
                     <div>
-                      <dt>Friday · Check-in</dt>
-                      <dd>17:00 sharp</dd>
+                      <dt>{dayName(format.rounds[1].date)} · Check-in</dt>
+                      <dd>
+                        {timeOf(minutesOf(format.rounds[1].start) - 30)} sharp
+                      </dd>
                     </div>
                     <div>
                       <dt>Entry per player</dt>
-                      <dd>R100 cash</dd>
+                      <dd>
+                        {format.fee ? "R" + format.fee + " cash" : "Free"}
+                      </dd>
                     </div>
                   </dl>
                   <Link to="/schedule" className="textLink">

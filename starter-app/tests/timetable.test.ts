@@ -218,7 +218,7 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
           kind: "join",
           name: "Player " + uid,
           slots: [0, 1, 2, 3, 4, 5, 6, 7],
-          friday: true,
+          knockouts: true,
         },
         at,
         err,
@@ -391,8 +391,8 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
     );
 
     // Match times for the first two qualifiers.
-    const { kickoff } = c.qualifiers[0];
-    const second = c.qualifiers[1].arrival;
+    const { at: kickoff } = c.slots[0];
+    const second = c.slots[1].arrival;
 
     // Helper: a check-in for side a of fixture 0.
     const checkIn = {

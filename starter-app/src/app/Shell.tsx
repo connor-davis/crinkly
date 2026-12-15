@@ -3,7 +3,8 @@ import { useInstallApp } from "./InstallApp";
 import { call } from "./api";
 import { Tour } from "./Tour";
 import { Access } from "./Access";
-import { Week, weekDates } from "../domain/week";
+import { Week, upcomingMonday, weekDates } from "../domain/week";
+import { defaultFormat } from "../domain/format";
 import { PublicView } from "../domain/week";
 import { Account, AccountLinks } from "../features/account/Account";
 import { Removed } from "../features/account/Removed";
@@ -297,6 +298,10 @@ export function Shell() {
       </div>
     );
 
+  // The format of the tournament on show. A board without one is a plain week.
+  const format =
+    data?.value?.format ??
+    defaultFormat(data?.value?.monday ?? upcomingMonday());
   // The page layout. The providers pass the session and live scores down to every page.
   return (
     <session.Provider
@@ -317,6 +322,7 @@ export function Shell() {
           matches: data?.value && (data.value.phase ? data.value.matches : []),
           phase: data?.value?.phase,
           monday: data?.value?.monday,
+          format,
           tournament: selected?.id,
           tournaments: listed?.list,
           loaded: !!listed,
@@ -533,7 +539,7 @@ export function Shell() {
                   </p>
                 )}
                 <Suspense fallback={<p role="status">Loading page…</p>}>
-                  <Week.Provider value={weekDates(data?.value?.monday)}>
+                  <Week.Provider value={weekDates(data?.value?.monday, format)}>
                     <PublicView.Provider value={guestView}>
                       {setupPage ? (
                         <Account setup />

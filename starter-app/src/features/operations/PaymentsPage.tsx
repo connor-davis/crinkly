@@ -1,10 +1,11 @@
 // Organiser payments page: refund calculator for fee scenarios and reconciliation notes.
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
+import { publicBoard } from "../../app/sessionContext";
 import { Facts, OptionField, Panel } from "./WorkspaceParts";
 
 // The fee scenarios and the result each one gives. Only the exception needs a person to decide.
@@ -37,7 +38,8 @@ const rand = new Intl.NumberFormat("en-ZA", {
 // The refund calculator. It gives a result for each scenario and points to the audit checks.
 export function Payments() {
   const [scenario, setScenario] = useState("replacement");
-  const [amount, setAmount] = useState("100");
+  const { format } = useContext(publicBoard);
+  const [amount, setAmount] = useState(String(format.fee));
 
   const rule = feeCases.find((item) => item.value === scenario);
   const fee = Number(amount.replace(",", "."));

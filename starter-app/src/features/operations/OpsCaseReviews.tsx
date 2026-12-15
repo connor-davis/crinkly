@@ -10,8 +10,9 @@ import { Label } from "../../components/ui/label";
 import { timed } from "../../app/firebase";
 import { calendar, regulation } from "../../domain/calendar";
 import { canCorrectArrival } from "../../domain/desk";
+import { dayName, roundStart } from "../../domain/format";
 import { arrivalStatus, useMatchTime } from "../matches/matchTime";
-import { Rows, type Props } from "./OpsShared";
+import { formatOf, Rows, type Props } from "./OpsShared";
 
 // Lets an organiser fix a recording error in an absence. Late arrivals are not reinstated here.
 export function ArrivalCorrection({ d, send }: Props) {
@@ -66,10 +67,12 @@ export function VacancyReview({ d, send }: Props) {
   const [reason, set] = useState("");
   const [checked, confirm] = useState(false);
 
-  const now = useMatchTime(d.monday);
-  const arrival = arrivalStatus(d.monday, d.current, now);
+  const format = formatOf(d);
+  const now = useMatchTime(d.monday, false, format);
+  const arrival = arrivalStatus(d.monday, d.current, now, format, m);
   const matchStarted =
-    !timed || now >= regulation(calendar(d.monday), d.current, now).kickoff;
+    !timed ||
+    now >= regulation(calendar(d.monday, format), d.current, now, m).kickoff;
   const remaining = m.empty?.[0] === "a" ? "b" : "a";
   const single = m.empty?.length === 1;
   const eligible =
@@ -77,7 +80,9 @@ export function VacancyReview({ d, send }: Props) {
     d.attendance[m[remaining]] === true &&
     d.paid.includes(m[remaining]);
   const awaitingArrival =
-    single && d.current < 12 && d.attendance[m[remaining]] === undefined;
+    single &&
+    d.current < roundStart(format, 2) &&
+    d.attendance[m[remaining]] === undefined;
   const recordedAbsence = single && d.attendance[m[remaining]] === false;
   const needsAbsenceReview = single && !recordedAbsence;
   const bye = m.hold === "Bye review" && eligible;
@@ -104,7 +109,10 @@ export function VacancyReview({ d, send }: Props) {
         <p role="alert">Resolve pending incidents before continuing.</p>
       ) : awaitingArrival ? (
         <>
-          <p>Verify the remaining player’s Friday arrival.</p>
+          <p>
+            Verify the remaining player’s {dayName(format.rounds[1].date)}{" "}
+            arrival.
+          </p>
           {timed && <small>{arrival.label}</small>}
           <Button
             disabled={!arrival.canArrive}
@@ -199,7 +207,8 @@ export function FinalReview({ d, send }: Props) {
   const [choice, choose] = useState("");
   const [reason, setReason] = useState("");
   const [checked, confirm] = useState(false);
-  const now = useMatchTime(d.monday);
+  const format = formatOf(d);
+  const now = useMatchTime(d.monday, false, format);
 
   const sides = (["a", "b"] as const).filter(
     (side) => !m.empty?.includes(side),
@@ -210,7 +219,7 @@ export function FinalReview({ d, send }: Props) {
   const waiting =
     sides.length > 0 &&
     timed &&
-    now < regulation(calendar(d.monday), d.current, now).kickoff;
+    now < regulation(calendar(d.monday, format), d.current, now, m).kickoff;
   const blocked = d.issues?.some((issue) => !issue.decision);
 
   const form = (
@@ -241,7 +250,9 @@ export function FinalReview({ d, send }: Props) {
         {choice && (
           <p>
             {choice === "none"
-              ? "Abandon the competition with no title or prizes. Record manual refunds for paid no-shows. Paid attendees choose a manual refund or a R100 entry credit with next-event priority."
+              ? "Abandon the competition with no title or prizes. Record manual refunds for paid no-shows. Paid attendees choose a manual refund or an R" +
+                formatOf(d).fee +
+                " entry credit with next-event priority."
               : "Award the title and the full R" +
                 d.pot +
                 " retained pot by a 0–0 walkover. There is no runner-up."}{" "}

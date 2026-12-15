@@ -17,7 +17,7 @@ const entries = Array.from({ length: 20 }, (_, i) => ({
   player: "p" + i,
   id: "s" + i,
   available: all,
-  friday: true as const,
+  knockouts: true as const,
   receivedAt: c.publicOpen + i,
 }));
 // Shortcut: run the draw on the given entries (all twenty by default).
@@ -35,13 +35,17 @@ describe("calendar", () => {
       release: "05T12:00",
       swapDeadline: "07T18:00",
       lock: "07T20:00",
-      fridayArrival: "12T17:00",
       playEnd: "12T22:40",
       venueClose: "12T23:00",
     }))
       expect(c[key as keyof typeof c]).toBe(
         Date.parse("2027-02-" + time + ":00+02:00"),
       );
+
+    // The roll call before the first Friday match is at 17:00.
+    expect(c.knockouts[0].arrival).toBe(
+      Date.parse("2027-02-12T17:00:00+02:00"),
+    );
 
     // Just outside a window is refused. The start and end times are accepted.
     for (const [start, end, priority] of [
@@ -59,7 +63,7 @@ describe("calendar", () => {
     // The close time, and the Friday slot times.
     expect(c.close).toBe(Date.parse("2027-02-04T18:00Z"));
     expect(
-      c.friday.map((ms) => new Date(ms).toISOString().slice(11, 16)),
+      c.knockouts.map((k) => new Date(k.at).toISOString().slice(11, 16)),
     ).toEqual(["15:30", "16:10", "16:50", "17:30", "18:10", "18:55", "19:40"]);
 
     // Only a Monday can start the calendar.
@@ -191,10 +195,13 @@ describe("draw", () => {
     for (const count of [0, 1, 8, 15, 16, 20]) {
       const result = draw(entries.slice(0, count));
       expect(result.complete).toBe(count >= 16);
-      expect(result.waiting).toHaveLength(Math.max(0, count - 16));
-      expect(
-        new Set(result.seats.filter(Boolean).map((e) => e!.player)).size,
-      ).toBe(Math.min(16, count));
+      // Everyone is either seated or waiting. A player left alone in a match cannot play, so waits.
+      const seated = new Set(
+        result.seats.filter(Boolean).map((e) => e!.player),
+      );
+      expect(seated.size + result.waiting.length).toBe(count);
+      expect(seated.size % 2).toBe(0);
+      if (count >= 16) expect(result.waiting).toHaveLength(count - 16);
     }
   });
 

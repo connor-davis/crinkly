@@ -9,12 +9,19 @@ import {
   PopoverContent,
 } from "../../components/ui/popover";
 import { calendar } from "../../domain/calendar";
+import type { Format } from "../../domain/format";
 import { upcomingMonday, weekDates } from "../../domain/week";
 
 // Lists the key dates for the chosen competition week.
-export function WeekPlan({ monday }: { monday: string }) {
+export function WeekPlan({
+  monday,
+  format,
+}: {
+  monday: string;
+  format?: Format;
+}) {
   // Work out all the dates for this week first.
-  const week = weekDates(monday);
+  const week = weekDates(monday, format);
 
   return (
     <>

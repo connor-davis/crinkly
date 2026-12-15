@@ -34,7 +34,7 @@ import type { Action } from "../src/domain/desk";
 import { forget, formerPlayer } from "../src/domain/erasure";
 import { rebuild } from "../src/domain/standings";
 import { tournamentId } from "../src/domain/tournaments";
-import { winsRequired } from "../src/app/model";
+import { race } from "../src/domain/format";
 import {
   checkPublication,
   processRequest,
@@ -171,7 +171,7 @@ it("removes a player's details everywhere after confirmation, and keeps results 
           kind: "join",
           name: i === 3 ? leaverName : "Person " + String.fromCharCode(65 + i),
           slots: [Math.floor(i / 2)],
-          friday: true,
+          knockouts: true,
         },
         state,
       );
@@ -251,7 +251,7 @@ it("removes a player's details everywhere after confirmation, and keeps results 
           advance({ kind: "check", side, present: true }, "staff");
         }
       advance({ kind: "break" }, "staff");
-      for (let f = 0; f < winsRequired(state.fixtures[i].id); f++)
+      for (let f = 0; f < race(state.format, state.fixtures[i].id); f++)
         advance({ kind: "frame", side: "a", margin: 2, reason: null }, "staff");
       if (i < 14) advance({ kind: "approve" }, "staff");
     }
@@ -574,7 +574,7 @@ async function seedClub(env: RulesTestEnvironment) {
       role: "player",
       week: "2027-01-11",
       tournament: tid,
-      action: { kind: "join", name: "Al Smith", slots: [0], friday: true },
+      action: { kind: "join", name: "Al Smith", slots: [0], knockouts: true },
       fingerprint: "e".repeat(64),
       revision: 1,
     });
@@ -837,7 +837,7 @@ it("lets a player only change their own name and photo, and lets only a confirme
           kind: "join",
           name: "Former player",
           slots: [0],
-          friday: true,
+          knockouts: true,
         },
       }),
     );

@@ -2,7 +2,7 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, Radio } from "lucide-react";
 import { useContext, type ReactNode } from "react";
-import { bestOf } from "./model";
+import { bestOf } from "../domain/format";
 import type { Match } from "./model";
 import { publicBoard } from "./sessionContext";
 
@@ -26,6 +26,7 @@ export function WithMatches({
 
 // The live match card, linking to the match page and showing the provisional score.
 export function Live({ m }: { m: Match }) {
+  const { format } = useContext(publicBoard);
   return (
     <Link className="liveBox" to="/matches/$matchId" params={{ matchId: m.id }}>
       <div className="liveMeta">
@@ -33,7 +34,7 @@ export function Live({ m }: { m: Match }) {
           <Radio size={16} />
           {m.hold ?? m.outcome ?? "Live"} · {m.id}
         </span>
-        Table 1 <i /> Best of {bestOf(m.id)}
+        Table 1 <i /> Best of {bestOf(format, m.id)}
       </div>
       <div className="liveScore" aria-live="polite">
         <span>{m.a}</span>

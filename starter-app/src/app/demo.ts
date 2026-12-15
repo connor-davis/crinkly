@@ -1,4 +1,12 @@
 // Fake data for local testing and the owner trial. Real builds get no fake players.
+import {
+  dayName,
+  defaultFormat,
+  feedersOf,
+  knockoutTimes,
+  roundSize,
+  slots,
+} from "../domain/format";
 
 // The id of the demo tournament: its Monday, then six hex digits.
 export const demoTournament = "2027-02-08-5eed01";
@@ -35,51 +43,57 @@ export const people: string[] =
           "Zoe C.",
         ];
 
-// The eight qualifier matches. Each pair of players comes from the list above.
-export const qualifiers = Array.from({ length: 8 }, (_, i) => ({
-  id: "Q" + (i + 1),
-  day: ["Monday", "Tuesday", "Wednesday", "Thursday"][Math.floor(i / 2)],
-  time: i % 2 ? "18:30" : "17:00",
-  a: people[2 * i],
-  b: people[2 * i + 1],
-  x: i % 2 ? 1 : 2,
-  y: i % 2 ? 2 : 1,
-  status: "Approved",
-}));
+// The format of the demo tournament: today's week.
+export const demoFormat = defaultFormat("2027-02-08");
 
-// The Friday knockout matches. Each one takes its players from the qualifiers or an earlier round.
-export const friday = [
-  ["Q1", "Q4"],
-  ["Q5", "Q8"],
-  ["Q3", "Q2"],
-  ["Q7", "Q6"],
-  ["QF1", "QF2"],
-  ["QF3", "QF4"],
-  ["SF1", "SF2"],
-].map(([left, right], i) => {
-  const entrant = (ref: string) => {
-    const q = qualifiers.find((f) => f.id === ref);
-    return q ? (q.x > q.y ? q.a : q.b) : ref + " winner";
-  };
+// The qualifier matches. Each pair of players comes from the list above.
+export const qualifiers = Array.from(
+  { length: roundSize(demoFormat, 0) },
+  (_, i) => ({
+    id: "Q" + (i + 1),
+    day: dayName(slots(demoFormat)[i].date),
+    time: slots(demoFormat)[i].time,
+    a: people[2 * i],
+    b: people[2 * i + 1],
+    x: i % 2 ? 1 : 2,
+    y: i % 2 ? 2 : 1,
+    seats: [2 * i, 2 * i + 1] as [number, number],
+    slot: i,
+    status: "Approved",
+  }),
+);
+
+// The knockout matches. Each one takes its players from the qualifiers or an earlier round.
+// The first of them has been played and awaits its approval.
+const earlier = (ref: string) => {
+  const q = qualifiers.find((f) => f.id === ref);
+  return q
+    ? { name: q.x > q.y ? q.a : q.b, seat: q.seats[q.x > q.y ? 0 : 1] }
+    : { name: ref + " winner", seat: -1 };
+};
+export const friday = knockoutTimes(demoFormat).map((k, i) => {
+  const [left, right] = feedersOf(demoFormat, k.id).map(earlier);
   return {
-    id: ["QF1", "QF2", "QF3", "QF4", "SF1", "SF2", "Final"][i],
-    day: "Friday",
-    time: ["17:30", "18:10", "18:50", "19:30", "20:10", "20:55", "21:40"][i],
-    a: entrant(left),
-    b: entrant(right),
+    id: k.id,
+    day: dayName(k.date),
+    time: k.time,
+    a: left.name,
+    b: right.name,
     x: i === 0 ? 2 : 0,
     y: i === 0 ? 1 : 0,
+    seats: [left.seat, right.seat] as [number, number],
     status: i === 0 ? "Provisional" : "Scheduled",
   };
 });
 
-// A demo copy of the public board, with the qualifiers and the Friday matches.
+// A demo copy of the public board, with the qualifiers and the knockout matches.
 export const demoBoard = {
   published: true,
   id: demoTournament,
   name: "Demo Cup",
   phase: "Playing",
   monday: "2027-02-08",
+  format: demoFormat,
   matches: [...qualifiers, ...friday],
 };
 
