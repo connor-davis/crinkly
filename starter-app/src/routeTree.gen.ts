@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from "./routes/__root";
 import { Route as IndexRouteImport } from "./routes/index";
 import { Route as AccountRouteImport } from "./routes/account";
+import { Route as AlertsRouteImport } from "./routes/alerts";
 import { Route as BracketRouteImport } from "./routes/bracket";
 import { Route as LeaderboardRouteImport } from "./routes/leaderboard";
 import { Route as PrivacyRouteImport } from "./routes/privacy";
@@ -50,6 +51,11 @@ const IndexRoute = IndexRouteImport.update({
 const AccountRoute = AccountRouteImport.update({
   id: "/account",
   path: "/account",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const AlertsRoute = AlertsRouteImport.update({
+  id: "/alerts",
+  path: "/alerts",
   getParentRoute: () => rootRouteImport,
 } as any);
 const BracketRoute = BracketRouteImport.update({
@@ -206,6 +212,7 @@ const PracticeRoleToolRoute = PracticeRoleToolRouteImport.update({
 export interface FileRoutesByFullPath {
   "/": typeof IndexRoute;
   "/account": typeof AccountRoute;
+  "/alerts": typeof AlertsRoute;
   "/bracket": typeof BracketRoute;
   "/leaderboard": typeof LeaderboardRoute;
   "/privacy": typeof PrivacyRoute;
@@ -240,6 +247,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   "/": typeof IndexRoute;
   "/account": typeof AccountRoute;
+  "/alerts": typeof AlertsRoute;
   "/bracket": typeof BracketRoute;
   "/leaderboard": typeof LeaderboardRoute;
   "/privacy": typeof PrivacyRoute;
@@ -275,6 +283,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport;
   "/": typeof IndexRoute;
   "/account": typeof AccountRoute;
+  "/alerts": typeof AlertsRoute;
   "/bracket": typeof BracketRoute;
   "/leaderboard": typeof LeaderboardRoute;
   "/privacy": typeof PrivacyRoute;
@@ -311,6 +320,7 @@ export interface FileRouteTypes {
   fullPaths:
     | "/"
     | "/account"
+    | "/alerts"
     | "/bracket"
     | "/leaderboard"
     | "/privacy"
@@ -345,6 +355,7 @@ export interface FileRouteTypes {
   to:
     | "/"
     | "/account"
+    | "/alerts"
     | "/bracket"
     | "/leaderboard"
     | "/privacy"
@@ -379,6 +390,7 @@ export interface FileRouteTypes {
     | "__root__"
     | "/"
     | "/account"
+    | "/alerts"
     | "/bracket"
     | "/leaderboard"
     | "/privacy"
@@ -414,6 +426,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute;
   AccountRoute: typeof AccountRoute;
+  AlertsRoute: typeof AlertsRoute;
   BracketRoute: typeof BracketRoute;
   LeaderboardRoute: typeof LeaderboardRoute;
   PrivacyRoute: typeof PrivacyRoute;
@@ -460,6 +473,13 @@ declare module "@tanstack/react-router" {
       path: "/account";
       fullPath: "/account";
       preLoaderRoute: typeof AccountRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/alerts": {
+      id: "/alerts";
+      path: "/alerts";
+      fullPath: "/alerts";
+      preLoaderRoute: typeof AlertsRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/bracket": {
@@ -678,6 +698,7 @@ declare module "@tanstack/react-router" {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AccountRoute: AccountRoute,
+  AlertsRoute: AlertsRoute,
   BracketRoute: BracketRoute,
   LeaderboardRoute: LeaderboardRoute,
   PrivacyRoute: PrivacyRoute,

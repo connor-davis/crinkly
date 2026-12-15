@@ -14,6 +14,7 @@ import {
   getDocFromServer,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   writeBatch,
   type Firestore,
@@ -91,10 +92,17 @@ async function everything(env: RulesTestEnvironment) {
       "club",
       "erasureAudit",
       "advanceReceipts",
+      "pushSubscriptions",
     ])
       for (const d of (await db.collection(name).get()).docs)
         rows.push(d.ref.path + " " + JSON.stringify(d.data()));
-    for (const group of ["entries", "views", "applications", "audit"])
+    for (const group of [
+      "entries",
+      "views",
+      "applications",
+      "audit",
+      "messages",
+    ])
       for (const d of (await db.collectionGroup(group).get()).docs)
         rows.push(d.ref.path + " " + JSON.stringify(d.data()));
   });
@@ -307,6 +315,32 @@ it("removes a player's details everywhere after confirmation, and keeps results 
       }),
     );
 
+    // Their saved devices and alerts are on file too, and so are another player's, which must stay.
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await db.doc("pushSubscriptions/" + leaver).set({
+        endpoints: [
+          {
+            endpoint: "https://push.example/x",
+            keys: { p256dh: "p", auth: "a" },
+            createdAt: Timestamp.now(),
+          },
+        ],
+      });
+      for (const [uid, id] of [
+        [leaver, "m1"],
+        [leaver, "m2"],
+        [players[5], "m1"],
+      ])
+        await db.doc("inbox/" + uid + "/messages/" + id).set({
+          title: "Will you be there?",
+          body: "",
+          link: "/app/alerts",
+          at: Timestamp.now(),
+          read: false,
+        });
+    });
+
     // The worker wipes in tiny batches, so the job runs many batches.
     let batches = 0;
     await runErasure(organiser, { size: 4, afterBatch: () => void batches++ });
@@ -333,6 +367,8 @@ it("removes a player's details everywhere after confirmation, and keeps results 
       "uid",
     ]);
     expect(audit.counts.states).toBe(2);
+    expect(audit.counts.devices).toBe(1);
+    expect(audit.counts.alerts).toBe(2);
 
     // A full scan finds no trace of the name or the email anywhere.
     const after = await everything(env);
@@ -342,9 +378,14 @@ it("removes a player's details everywhere after confirmation, and keeps results 
         r.includes(leaver + "@example.test") ||
         r.includes("statements/" + leaver) ||
         r.includes("applications/" + leaver) ||
-        r.includes("entries/" + leaver),
+        r.includes("entries/" + leaver) ||
+        r.includes("pushSubscriptions/" + leaver) ||
+        r.includes("inbox/" + leaver),
     );
     expect(scan).toEqual([]);
+    expect(after.some((r) => r.startsWith("inbox/" + players[5] + "/"))).toBe(
+      true,
+    );
 
     // Everyone else keeps their name.
     expect(after.filter((r) => r.includes("Person E")).length).toBeGreaterThan(
@@ -447,6 +488,31 @@ it("removes a player's details everywhere after confirmation, and keeps results 
         .firestore()
         .doc("operations/" + leaverJoin)
         .update({ fingerprint: "erased" });
+    });
+
+    // The final check also finds a saved device or an alert left behind for the removed player.
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await db.doc("pushSubscriptions/" + leaver).set({ endpoints: [] });
+      await db.doc("inbox/" + leaver + "/messages/late").set({ title: "x" });
+    });
+    const left = await findTraces(
+      organiser,
+      { all: [], byTournament: {} },
+      leaver,
+      undefined,
+      true,
+    );
+    expect(left).toEqual(
+      expect.arrayContaining([
+        "pushSubscriptions/" + leaver,
+        "inbox/" + leaver + "/messages/late",
+      ]),
+    );
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await db.doc("pushSubscriptions/" + leaver).delete();
+      await db.doc("inbox/" + leaver + "/messages/late").delete();
     });
 
     // The independent check of the saved records still passes, and the job cannot run twice.

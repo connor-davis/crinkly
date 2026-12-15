@@ -11,6 +11,7 @@ import {
   setLogLevel,
 } from "../src/app/data";
 import { supervise } from "../src/processor/organiser";
+import { pusher } from "../src/processor/webpush";
 import { readFileSync, writeFileSync, existsSync, unlinkSync } from "node:fs";
 
 // The live Firebase project this worker is allowed to use.
@@ -115,6 +116,18 @@ async function main() {
     pause,
   );
 
+  // Push needs a key file outside the repo. Without one, or with a bad one, alerts still reach the inbox.
+  let push: ReturnType<typeof pusher>;
+  try {
+    push = pusher(
+      process.env.CRINKLY_PUSH_KEY_FILE,
+      process.env.CRINKLY_PUSH_SUBJECT,
+    );
+  } catch {
+    console.error("Push is off. Check the key file and contact address.");
+  }
+  if (!push) console.info("Push is off. Alerts reach the inbox only.");
+
   // Starts the queue and reacts to each decision it checks.
   stop = supervise(
     db,
@@ -133,6 +146,7 @@ async function main() {
           : "Production queue online with live deadlines",
       );
     },
+    { push },
   );
 
   // Stops the queue and the grant watch cleanly when the process is asked to stop.

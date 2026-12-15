@@ -163,6 +163,8 @@ export default defineConfig(({ mode, command }) => {
           ],
         },
         workbox: {
+          // The push handlers live in a small file of their own, loaded into the generated worker.
+          importScripts: ["push-sw.js"],
           navigateFallback: "app-shell.html",
           navigateFallbackAllowlist: [/^\/app(?:\/|$|[?])/],
           globPatterns: ["app-shell.html", "**/*.{js,css,woff2,svg,png,webp}"],

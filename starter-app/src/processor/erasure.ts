@@ -33,6 +33,7 @@ import type { State } from "../domain/competition";
 import { ratingReport } from "../domain/desk";
 import {
   erasedFields,
+  alertRecords,
   erasedFingerprint,
   erasurePlan,
   forget,
@@ -244,6 +245,17 @@ export async function runErasure(db: Firestore, options: ErasureOptions = {}) {
       throw Error("The player has a request that is still waiting.");
     if (asked.exists())
       groups.push([{ kind: "delete", ref: request, tally: "requests" }]);
+
+    // Their saved devices and alerts are deleted.
+    const alerts = alertRecords(target);
+    for (const path of alerts.documents) {
+      const device = doc(db, path);
+      if ((await getDocFromServer(device)).exists())
+        groups.push([{ kind: "delete", ref: device, tally: "devices" }]);
+    }
+    for (const folder of alerts.folders)
+      for (const d of await list(db, folder))
+        groups.push([{ kind: "delete", ref: d.ref, tally: "alerts" }]);
 
     // Records that name people but belong to no one tournament, or to many.
     for (const d of await list(db, "clubAudit"))
@@ -499,8 +511,15 @@ export async function findTraces(
     const d = await getDocFromServer(doc(db, path));
     if (d.exists()) check(d);
   }
-  for (const path of [statementPath(target), "requests/" + target])
+  const alerts = alertRecords(target);
+  for (const path of [
+    statementPath(target),
+    "requests/" + target,
+    ...alerts.documents,
+  ])
     if ((await getDocFromServer(doc(db, path))).exists()) found.push(path);
+  for (const folder of alerts.folders)
+    for (const d of await list(db, folder)) found.push(d.ref.path);
 
   // Other members must not hold the email either. The removed member's own profile is checked by shape elsewhere.
   for (const d of await list(db, "members"))

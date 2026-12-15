@@ -49,3 +49,9 @@ export const erasurePath = "club/erasure";
 
 // The audit record of one finished removal. It holds no personal details.
 export const erasureAuditPath = (id: string) => "erasureAudit/" + id;
+
+// One member's saved devices for web push. Only the member and the worker use it.
+export const subscriptionPath = (uid: string) => "pushSubscriptions/" + uid;
+
+// The folder of one member's alerts, newest kept first. The worker writes it and the member reads it.
+export const inboxPath = (uid: string) => "inbox/" + uid + "/messages";

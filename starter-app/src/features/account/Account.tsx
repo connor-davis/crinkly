@@ -12,7 +12,14 @@ import {
   browserPopupRedirectResolver,
   signOut,
 } from "firebase/auth";
-import { Camera, LogOut, Trophy, Settings2, UserRound } from "lucide-react";
+import {
+  Bell,
+  Camera,
+  LogOut,
+  Trophy,
+  Settings2,
+  UserRound,
+} from "lucide-react";
 import { Checkbox } from "../../components/ui/checkbox";
 import { Button } from "../../components/ui/button";
 import {
@@ -99,6 +106,12 @@ export function AccountLinks({
         >
           <Settings2 size={18} />
           Settings
+        </Link>
+      )}
+      {role && (
+        <Link onClick={onFollow} className="footerAction" to="/alerts">
+          <Bell size={18} />
+          Alerts
         </Link>
       )}
       {auth.currentUser ? (

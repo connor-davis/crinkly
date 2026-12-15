@@ -53,6 +53,7 @@ import { runErasure } from "./erasure";
 import { rebuild, topTen } from "../domain/standings";
 import { firstMatch, operationsView } from "../domain/operations";
 import { watchDeadlines } from "./deadlines";
+import { watchNotices, type Push } from "./notify";
 import { roundSize, slots } from "../domain/format";
 import {
   prepareWarnings,
@@ -100,6 +101,8 @@ export function supervise(
   accelerated: boolean,
   onError: (message: string, recheck?: () => Promise<void>) => void,
   onListening?: () => void,
+  // The standalone worker also delivers messages. `push` is absent when no push key is set.
+  notify?: { push?: Push },
 ) {
   // Flags that stop the loop. Set when the caller stops it or the queue hits an error.
   let stopped = false;
@@ -301,12 +304,19 @@ export function supervise(
         })
       : () => {};
 
+  // Messages are saved and pushed after the work they report. They never pause the queue.
+  const stopNotices =
+    notify && typeof processor !== "string" && !accelerated
+      ? watchNotices(db, notify.push)
+      : () => {};
+
   // Returned to the caller. Calling it stops the queue and the listeners.
   return () => {
     stopped = true;
     stop();
     watchRemoval();
     stopDeadlines();
+    stopNotices();
   };
 }
 

@@ -168,6 +168,28 @@ body {
   display: none;
 }
 
+/* The bell in the header, with the unread count. */
+.alertBell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  color: #f7f7f8;
+}
+.alertCount {
+  position: absolute;
+  top: 4px;
+  right: 2px;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--gold);
+  color: #141517;
+  font: 700 11px/18px var(--display);
+  text-align: center;
+}
+
 /* Breadcrumbs and overlines: small gold labels above a page title. */
 .crumb,
 .pageOverline {

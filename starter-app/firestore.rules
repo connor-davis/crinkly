@@ -574,6 +574,56 @@ service cloud.firestore {
         ((tournament().phase in ['Registration','Draw review','Cancelled'] && request.resource.data.matches == []) ||
         (tournament().phase in ['Confirmation','Playing','Reconciliation','Complete','Abandoned'] && request.resource.data.matches == tournament().fixtures && request.resource.data.matches.size() == tournament().format.bracket - 1));
     }
+    // Alerts. A member may keep up to five devices for web push, and the worker sends to them.
+    // A device record holds no name, only the address the browser gave and its two public keys.
+    function ownsAlerts(uid) {
+      return verified() && request.auth.uid == uid && roleOf(uid) in ['player','staff','organiser'];
+    }
+    // A device is new (stamped within ten minutes of this request, as a list cannot hold a server time) or was already saved.
+    function validDevice(e, old) {
+      return e is map && e.keys().hasOnly(['endpoint','keys','createdAt']) &&
+        e.endpoint is string && e.endpoint.size() <= 1000 && e.endpoint.matches('^https://.+') &&
+        e['keys'] is map && e['keys'].keys().hasOnly(['p256dh','auth']) &&
+        e['keys'].p256dh is string && e['keys'].p256dh.size() <= 200 &&
+        e['keys'].auth is string && e['keys'].auth.size() <= 100 &&
+        e.createdAt is timestamp &&
+        (e in old || (e.createdAt >= request.time - duration.value(10, 'm') && e.createdAt <= request.time + duration.value(10, 'm')));
+    }
+    function validDevices(d, old) {
+      let l = d.endpoints;
+      return d.keys().hasOnly(['endpoints']) && l is list && l.size() >= 1 && l.size() <= 5 &&
+        validDevice(l[0], old) &&
+        (l.size() < 2 || validDevice(l[1], old)) && (l.size() < 3 || validDevice(l[2], old)) &&
+        (l.size() < 4 || validDevice(l[3], old)) && (l.size() < 5 || validDevice(l[4], old));
+    }
+    match /pushSubscriptions/{uid} {
+      allow get: if ownsAlerts(uid) || canProcess();
+      allow list: if canProcess() && request.query.limit <= 100;
+      allow create: if ownsAlerts(uid) && validDevices(request.resource.data, []);
+      allow update: if ownsAlerts(uid) && validDevices(request.resource.data, resource.data.endpoints);
+      // The worker may only drop devices the push service says are gone.
+      allow update: if processorDeadline() && request.resource.data.keys().hasOnly(['endpoints']) &&
+        request.resource.data.endpoints.size() < resource.data.endpoints.size() &&
+        resource.data.endpoints.hasAll(request.resource.data.endpoints);
+      allow delete: if ownsAlerts(uid) || processorDeadline() || erasing(uid);
+    }
+    // The worker writes each message once and trims the folder. The member reads it and may only mark it read.
+    function validMessage(d) {
+      return d.keys().hasOnly(['title','body','link','at','read']) &&
+        d.title is string && d.title.size() >= 1 && d.title.size() <= 80 &&
+        d.body is string && d.body.size() <= 300 &&
+        d.link is string && d.link.size() <= 200 && d.link.matches('^/app/.*') &&
+        d.at == request.time && d.read == false;
+    }
+    match /inbox/{uid}/messages/{id} {
+      allow get: if ownsAlerts(uid) || canProcess();
+      allow list: if ownsAlerts(uid) && request.query.limit <= 100;
+      allow list: if canProcess() && request.query.limit <= 200;
+      allow create: if processorDeadline() && validMessage(request.resource.data);
+      allow update: if ownsAlerts(uid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']) &&
+        request.resource.data.read == true;
+      allow delete: if processorDeadline() || erasing(uid);
+    }
     match /{path=**} { allow read, write: if false; }
   }
 }

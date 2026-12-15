@@ -7,6 +7,7 @@ import { Week, upcomingMonday, weekDates } from "../domain/week";
 import { defaultFormat } from "../domain/format";
 import { PublicView } from "../domain/week";
 import { Account, AccountLinks } from "../features/account/Account";
+import { AlertsBell } from "../features/alerts/Alerts";
 import { Removed } from "../features/account/Removed";
 import { CommunityAction } from "../features/tournament/Community";
 import { installation } from "../domain/desk";
@@ -461,15 +462,18 @@ export function Shell() {
                       Object.values(areas)
                         .flat()
                         .find(([url]) => url === path)?.[1] ??
-                      (path.startsWith("/matches")
-                        ? "Match details"
-                        : path === "/privacy"
-                          ? "Privacy"
-                          : path === "/terms"
-                            ? "Terms of use"
-                            : "Account"))}
+                      (path === "/alerts"
+                        ? "Alerts"
+                        : path.startsWith("/matches")
+                          ? "Match details"
+                          : path === "/privacy"
+                            ? "Privacy"
+                            : path === "/terms"
+                              ? "Terms of use"
+                              : "Account"))}
                 </span>
                 <div className="flex items-center gap-4">
+                  {uid && <AlertsBell uid={uid} />}
                   <Tour role={role} />
                   {!live && (
                     <Badge variant="outline" className="demoFlag">

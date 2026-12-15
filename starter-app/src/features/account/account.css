@@ -344,6 +344,10 @@ button.communityFab img {
   font-weight: 550;
   transition: background-color 0.2s;
 }
+/* An unread alert is bold. */
+.settingPanel .settingRow[data-unread] {
+  font-weight: 800;
+}
 .settingRow:hover,
 .settingRow:focus-visible {
   background: #2b2c30;

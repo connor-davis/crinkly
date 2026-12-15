@@ -1,6 +1,8 @@
 // POPIA erasure: removes one player's personal details from a tournament record.
 // Their results stay, under their account ID, so ratings and history still add up.
 
+import { inboxPath, subscriptionPath } from "../app/paths";
+
 // What a removed player is called everywhere their name used to appear.
 export const formerPlayer = "Former player";
 
@@ -145,6 +147,13 @@ export function erasureBlock(uid: string, live: Ledger[], archived: Ledger[]) {
 // What replaces the fingerprint of a removed player's receipts. The real one is a hash of their request,
 // and a hash of a name can be guessed. Only a receipt of an erased member may carry this.
 export const erasedFingerprint = "erased";
+
+// The records that belong to one member's alerts: saved devices, and the folder of messages.
+// The removal deletes them, and the final check looks for them.
+export const alertRecords = (uid: string) => ({
+  documents: [subscriptionPath(uid)],
+  folders: [inboxPath(uid)],
+});
 
 // The only fields an erased member profile may hold.
 export const erasedFields = ["role", "erased", "erasedAt"] as const;

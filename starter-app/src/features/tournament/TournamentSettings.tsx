@@ -89,6 +89,12 @@ export function Settings({
         <Card className="settingPanel settingsSection">
           <h2>Account</h2>
           <p>Profile and security</p>
+          <Link to="/alerts" className="settingRow">
+            <span>
+              Alerts<small>Messages, and notifications on this device.</small>
+            </span>
+            <ChevronRight size={17} />
+          </Link>
           <Link to="/account" className="settingRow">
             <span>
               My account

@@ -1,9 +1,9 @@
 // Browser tests for the whole app: sign-in, routes, live scores, staff and organiser tools, offline drafts and rulebooks.
-import { memberPath, communityPath } from "../src/app/paths";
+import { memberPath, communityPath, inboxPath } from "../src/app/paths";
 import { choose, fits, googleAccount } from "./interactions";
 import { test, expect, type Page } from "@playwright/test";
 import { initializeApp } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
+import { Timestamp, getFirestore } from "firebase-admin/firestore";
 import { demoBoard, demoTournament, roles } from "../src/app/demo";
 import { areas } from "../src/app/model";
 import { weekDates } from "../src/domain/week";
@@ -1537,5 +1537,44 @@ test("prize projections follow the current pot and distinguish a full field exam
     await ref.set(event.data()!);
     if (original.exists) await summary.set(original.data()!);
     else await summary.delete();
+  }
+});
+
+test("the alerts page lists messages, and tapping one marks it read and opens it", async ({
+  page,
+}) => {
+  const folder = db.collection(inboxPath("demo-player"));
+  const mine = folder.doc("e2e-alert");
+  try {
+    await mine.set({
+      title: "Will you be there?",
+      body: "Playing on 2027-02-08. Answer by 20:00 tonight.",
+      link: "/app/player/entry",
+      at: Timestamp.now(),
+      read: false,
+    });
+    await page.goto("/app/");
+    await quickSignIn(page, "Player");
+
+    // The bell counts the unread message, and opens the page.
+    await page.getByRole("link", { name: "Alerts, 1 unread" }).click();
+    await expect(page.locator("main h1")).toHaveText("Alerts");
+    const row = page.getByRole("button", { name: /Will you be there\?/ });
+    await expect(row).toHaveAttribute("data-unread", "true");
+    await expect(row).toHaveCSS("font-weight", "800");
+    await expect(
+      page.getByRole("button", { name: "Allow notifications" }),
+    ).toBeVisible();
+    await fits(page);
+
+    // Tapping marks it read and opens its link inside the app.
+    await row.click();
+    await expect(page).toHaveURL(/\/app\/player\/entry/);
+    await expect(
+      page.getByRole("link", { name: "Alerts", exact: true }),
+    ).toBeVisible();
+    await expect.poll(async () => (await mine.get()).get("read")).toBe(true);
+  } finally {
+    await mine.delete();
   }
 });
