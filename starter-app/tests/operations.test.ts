@@ -252,7 +252,10 @@ it("checks in a later qualifier with one R100 receipt without changing the match
   expect(checked.current).toBe(0);
   expect(checked.clock).toEqual(playing.clock);
   expect(checked.frames).toEqual(playing.frames);
-  expect(publicBoard(checked)).toEqual(publicBoard(playing));
+  expect(publicBoard(checked)).toEqual({
+    ...publicBoard(playing),
+    pot: checked.pot,
+  });
   expect(checked.pot).toBe(300);
   expect(checked.attendance[a]).toBe(true);
   expect(checked.payments?.at(-1)).toEqual({

@@ -1,3 +1,4 @@
+// Database access and the atomic publications made by the trusted processor.
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -264,7 +265,7 @@ service cloud.firestore {
             (d.action.kind == 'cantMakeIt' || d.action.date is string))) &&
         (d.action.kind != 'reserveHere' || (d.role in ['staff','organiser'] &&
           d.action.keys().hasOnly(['kind','uid','date']) && d.action.uid is string && d.action.date is string)) &&
-        (d.action.kind in ['role','correctWarning','create','forgetRequest','forgetCancel','forget']
+        (d.action.kind in ['role','correctWarning','create','settleSeries','forgetRequest','forgetCancel','forget']
           ? !('tournament' in d)
           : (d.tournament is string && validTid(d.tournament) &&
              exists(/databases/$(database)/documents/tournaments/$(d.tournament)))) &&
@@ -288,15 +289,15 @@ service cloud.firestore {
     match /operations/{id} {
       allow get: if organiser();
       allow list: if canProcess() && request.query.limit <= 100;
-      allow update: if scrubbing() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['action','ratingHash','fingerprint']) &&
+      allow update: if scrubbing() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['action','ratingHash','fingerprint','seriesHash']) &&
         (!('fingerprint' in request.resource.data.diff(resource.data).affectedKeys()) ||
           (request.resource.data.fingerprint == 'erased' && resource.data.uid == removalJob().target &&
            resource.data.fingerprint.matches('^[a-f0-9]{64}$'))) &&
         request.resource.data.action.kind == resource.data.action.kind &&
         request.resource.data.action.keys().toSet() == resource.data.action.keys().toSet();
       allow create: if publishing() && id == control().lastOperation &&
-         request.resource.data.keys().hasOnly(['uid','role','week','tournament','ownSeat','fingerprint','revision','action','operator','at','submitted','warnings','statements','ratingHash','callups','freed']) &&
-         (request.resource.data.action.kind in ['role','correctWarning','forgetRequest','forgetCancel','forget']
+         request.resource.data.keys().hasOnly(['uid','role','week','tournament','ownSeat','fingerprint','revision','action','operator','at','submitted','warnings','statements','ratingHash','callups','freed','series','seriesHash']) &&
+         (request.resource.data.action.kind in ['role','correctWarning','settleSeries','forgetRequest','forgetCancel','forget']
            ? !('tournament' in request.resource.data)
            : (request.resource.data.tournament is string && validTid(request.resource.data.tournament))) &&
          (request.resource.data.action.kind in ['dayCheck','autoSettle'] ? matchesDeadline(id,request.resource.data) : matchesRequest(id,request.resource.data)) && warningPublication(request.resource.data, id);
@@ -463,7 +464,7 @@ service cloud.firestore {
       allow get: if canProcess();
       allow create, update: if publishing() && request.resource.data.keys().hasOnly(['lastOperation','revision']) &&
         request.resource.data.revision == (resource == null ? 0 : resource.data.revision) +
-          (operation().action.kind in ['role','correctWarning','forgetRequest','forgetCancel','forget'] ? 1 : 0);
+          (operation().action.kind in ['role','correctWarning','settleSeries','forgetRequest','forgetCancel','forget'] ? 1 : 0);
     }
     // The job record of the removal in progress. Only the operation that confirms a removal may start it.
     match /club/erasure {
@@ -498,34 +499,97 @@ service cloud.firestore {
       allow create: if publishing() && !ownsTournament() && control().lastOperation == id && operation().week == '' &&
         request.resource.data.at == request.time && request.resource.data.revision == operation().revision;
     }
+    // Sponsor data is public, bounded and checked again at publication.
+    // The trusted Zod schema checks every item; rules bound the nested list as they do the round plan.
+    function validSponsor(s) {
+      return s is map && s.keys().hasOnly(['name','logo','cash','multiplier','items']) &&
+        s.name is string && s.name.size() >= 2 && s.name.size() <= 40 &&
+        (!('logo' in s) || (s.logo is string && s.logo.size() <= 40960 &&
+          s.logo.matches('^data:image/(webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$'))) &&
+        s.cash is int && s.cash >= 0 && s.cash <= 100000 && s.multiplier in [1,2,3] && s.items is list && s.items.size() <= 10;
+    }
+    function boosted(a, i) { return a.size() > i && a[i].multiplier > 1 ? 1 : 0; }
+    function validSponsors(a) {
+      return a is list && a.size() <= 6 &&
+        (a.size() <= 0 || validSponsor(a[0])) &&
+        (a.size() <= 1 || validSponsor(a[1])) &&
+        (a.size() <= 2 || validSponsor(a[2])) &&
+        boosted(a,0) + boosted(a,1) + boosted(a,2) + boosted(a,3) + boosted(a,4) + boosted(a,5) <= 1;
+    }
+    // Split bounded checks between the linked private document and its required mirror to stay under the rules expression budget.
+    function sponsorTail(a) {
+      return (a.size() <= 3 || validSponsor(a[3])) &&
+        (a.size() <= 4 || validSponsor(a[4])) && (a.size() <= 5 || validSponsor(a[5]));
+    }
+    function validSeries(s, sid) {
+      return s.keys().hasOnly(['id','name','tournaments','split','sponsors','phase','pot','standings','places']) &&
+        s.id == sid && sid.matches('^[a-f0-9]{6}$') && s.name is string && s.name.size() >= 2 && s.name.size() <= 40 &&
+        s.tournaments is list && s.tournaments.size() > 0 && s.tournaments.toSet().size() == s.tournaments.size() &&
+        s.split is list && s.split.size() >= 1 && s.split.size() <= 5 &&
+        s.phase in ['Open','Settled'] && s.pot is int && s.pot >= 0 && s.standings is list &&
+        sponsorTail(s.get('sponsors', []));
+    }
+    function publishingSeries(sid) {
+      return publishing() && operation().get('series','') == sid && operation().seriesHash is string &&
+        (operation().action.kind == 'settleSeries' ? operation().role == 'organiser' && operation().action.series == sid :
+          tournament().get('series','') == sid);
+    }
+    function seriesMirror(sid, s) {
+      let mirror = getAfter(/databases/$(database)/documents/publicSeries/$(sid)).data;
+      return validSponsors(s.get('sponsors', [])) && s.diff(mirror).affectedKeys().hasOnly(['players','settlements','lastOperation']);
+    }
+    match /series/{sid} {
+      allow get, list: if organiser() || canProcess();
+      allow create: if publishingSeries(sid) && operation().action.kind == 'create' && 'newSeries' in operation().action &&
+        control().lastOperation.matches(sid + '.*') && request.resource.data.phase == 'Open' &&
+        request.resource.data.tournaments == [tournament().id] && seriesMirror(sid, request.resource.data);
+      allow update: if publishingSeries(sid) && resource.data.phase == 'Open' && seriesMirror(sid, request.resource.data) &&
+        (operation().action.kind == 'settleSeries' ? request.resource.data.phase == 'Settled' : request.resource.data.phase == 'Open');
+      allow update: if scrubbing() && request.resource.data.id == resource.data.id &&
+        request.resource.data.phase == resource.data.phase && request.resource.data.pot == resource.data.pot &&
+        request.resource.data.tournaments == resource.data.tournaments && request.resource.data.players == resource.data.players;
+    }
+    match /publicSeries/{sid} {
+      allow get: if true;
+      allow list: if request.query.limit <= 50 || (canProcess() && request.query.limit <= 100);
+      allow create, update: if publishingSeries(sid) && validSeries(request.resource.data, sid) &&
+        getAfter(/databases/$(database)/documents/series/$(sid)).data.diff(request.resource.data).affectedKeys().hasOnly(['players','settlements','lastOperation']);
+      allow update: if scrubbing() && request.resource.data.id == resource.data.id &&
+        request.resource.data.phase == resource.data.phase && request.resource.data.pot == resource.data.pot &&
+        request.resource.data.tournaments == resource.data.tournaments;
+    }
     // The shape of a tournament format. The worker has already checked the day plan.
     function validFormat(f) {
       return f.bracket in [4,8,16,32,64] && f.places is int && f.places >= 4 && f.places <= f.bracket &&
         f.places > f.bracket / 2 &&
         f.rounds.size() == (f.bracket == 4 ? 2 : f.bracket == 8 ? 3 : f.bracket == 16 ? 4 : f.bracket == 32 ? 5 : 6) &&
         f.fee is int && f.fee >= 0 && f.fee <= 2000 && f.venueCut is int && f.venueCut >= 0 && f.venueCut <= 50 &&
-        f.split is list && f.split.size() >= 1 && f.split.size() <= 5;
+        f.split is list && f.split.size() >= 1 && f.split.size() <= 5 && validSponsors(f.get('sponsors', []));
+    }
+    function validNewTournament(tid, data) {
+      let op = operation();
+      let a = op.action;
+      return validTid(tid) && a.kind == 'create' && data.id == tid && data.revision == 1 &&
+        data.phase == 'Registration' && data.monday == a.monday && data.name == a.name && data.allowOverlap == a.allowOverlap &&
+        validFormat(data.format) && (data.format.get('sponsors', []).size() <= 3 || getAfter(/databases/$(database)/documents/publicCompetitions/$(tid)).data.format == data.format) && data.get('bar', 0) == 0 &&
+        (!('format' in a) || data.format == a.format) &&
+        tid == data.monday + '-' + tid.split('-')[3] && control().lastOperation.matches(tid.split('-')[3] + '.*');
+    }
+    function validTournamentUpdate(tid, a, b) {
+      let op = operation();
+      return a.id == tid && a.revision == b.revision + 1 && a.monday == b.monday &&
+        a.name == b.name && a.allowOverlap == b.allowOverlap && a.get('series','') == b.get('series','') &&
+        (a.format == b.format || (op.action.kind == 'sponsors' && op.role == 'organiser' &&
+          b.phase in ['Registration','Draw review','Confirmation'] && a.phase == b.phase &&
+          a.format.diff(b.format).affectedKeys().hasOnly(['sponsors']) &&
+          a.format.sponsors == op.action.sponsors && validSponsors(a.format.sponsors) && getAfter(/databases/$(database)/documents/publicCompetitions/$(tid)).data.format == a.format));
     }
     // A tournament's private state. Only the processor reads it, and only the operation in progress writes it.
     match /tournaments/{tid} {
       allow get, list: if canProcess();
-      allow create: if publishingFor(tid) && validTid(tid) && operation().action.kind == 'create' &&
-        request.resource.data.id == tid && request.resource.data.revision == 1 &&
-        request.resource.data.phase == 'Registration' &&
-        request.resource.data.monday == operation().action.monday &&
-        request.resource.data.name == operation().action.name &&
-        request.resource.data.allowOverlap == operation().action.allowOverlap &&
-        validFormat(request.resource.data.format) &&
-        request.resource.data.get('bar', 0) == 0 &&
-        (!('format' in operation().action) || request.resource.data.format == operation().action.format) &&
-        tid == request.resource.data.monday + '-' + tid.split('-')[3] &&
-        control().lastOperation.matches(tid.split('-')[3] + '.*');
+      allow create: if publishingFor(tid) && validNewTournament(tid, request.resource.data);
       allow update: if scrubbing() && sameState();
-      allow update: if publishingFor(tid) && request.resource.data.id == tid &&
-        request.resource.data.revision == resource.data.revision + 1 &&
-        request.resource.data.monday == resource.data.monday &&
-        request.resource.data.name == resource.data.name &&
-        request.resource.data.allowOverlap == resource.data.allowOverlap;
+      allow update: if publishingFor(tid) && validTournamentUpdate(tid, request.resource.data, resource.data);
     }
     // A finished tournament is archived under its id, and the archive follows later settlements.
     match /history/{tid} {
@@ -550,6 +614,12 @@ service cloud.firestore {
       allow delete: if publishingFor(event) && role == 'staff' && tournament().phase in ['Setup','Complete','Abandoned','Cancelled'];
     }
     match /statements/{uid} {
+      allow create, update: if publishing() && operation().action.kind == 'settleSeries' &&
+        operation().role == 'organiser' && operation().series == operation().action.series &&
+        request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasOnly(['series-' + operation().series]) &&
+        request.resource.data['series-' + operation().series].keys().hasOnly(['revision','award']) &&
+        request.resource.data['series-' + operation().series].revision == operation().revision;
+
       allow delete: if erasing(uid);
       allow get: if (verified() && request.auth.uid == uid && hasRole('player')) || canProcess();
       allow create, update: if publishing() && uid in operation().statements &&
@@ -565,14 +635,15 @@ service cloud.firestore {
         request.resource.data.id == resource.data.id && request.resource.data.phase == resource.data.phase &&
         request.resource.data.name == resource.data.name && request.resource.data.monday == resource.data.monday &&
         request.resource.data.matches.size() == resource.data.matches.size();
-      allow create, update: if publishingFor(tid) && validTid(tid) &&
-        request.resource.data.keys().hasOnly(['published','matches','phase','monday','id','name','format']) &&
-        request.resource.data.get('format', tournament().format) == tournament().format &&
-        request.resource.data.published == true && request.resource.data.phase == tournament().phase &&
-        request.resource.data.id == tid && request.resource.data.name == tournament().name &&
-        request.resource.data.monday == tournament().monday &&
-        ((tournament().phase in ['Registration','Draw review','Cancelled'] && request.resource.data.matches == []) ||
-        (tournament().phase in ['Confirmation','Playing','Reconciliation','Complete','Abandoned'] && request.resource.data.matches == tournament().fixtures && request.resource.data.matches.size() == tournament().format.bracket - 1));
+      allow create, update: if publishingFor(tid) && validBoard(tid, request.resource.data);
+    }
+    function validBoard(tid, data) {
+      let t = tournament();
+      return validTid(tid) && data.keys().hasOnly(['published','matches','phase','monday','id','name','format','pot','series']) &&
+        data.get('format', t.format) == t.format && sponsorTail(t.format.get('sponsors', [])) && data.get('pot', t.pot) == t.pot && data.get('series','') == t.get('series','') &&
+        data.published == true && data.phase == t.phase && data.id == tid && data.name == t.name && data.monday == t.monday &&
+        ((t.phase in ['Registration','Draw review','Cancelled'] && data.matches == []) ||
+          (t.phase in ['Confirmation','Playing','Reconciliation','Complete','Abandoned'] && data.matches == t.fixtures && data.matches.size() == t.format.bracket - 1));
     }
     // Alerts. A member may keep up to five devices for web push, and the worker sends to them.
     // A device record holds no name, only the address the browser gave and its two public keys.
@@ -619,7 +690,10 @@ service cloud.firestore {
       allow get: if ownsAlerts(uid) || canProcess();
       allow list: if ownsAlerts(uid) && request.query.limit <= 100;
       allow list: if canProcess() && request.query.limit <= 200;
-      allow create: if processorDeadline() && validMessage(request.resource.data);
+      allow create: if processorDeadline() && validMessage(request.resource.data) &&
+        (!exists(/databases/$(database)/documents/members/$(uid)) ||
+          (get(/databases/$(database)/documents/members/$(uid)).data.get('erased',false) == false &&
+           get(/databases/$(database)/documents/members/$(uid)).data.get('erasing',false) == false));
       allow update: if ownsAlerts(uid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']) &&
         request.resource.data.read == true;
       allow delete: if processorDeadline() || erasing(uid);

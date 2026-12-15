@@ -1,4 +1,6 @@
 // The tournament bracket: match boxes, player marks, the round tabs and the prize chart.
+import { PrizeTable } from "../tournament/Sponsors";
+import { prizePool } from "../../domain/sponsors";
 import { eventPrizes } from "../../domain/desk";
 import { dayName, stages } from "../../domain/format";
 import { Button } from "../../components/ui/button";
@@ -347,17 +349,28 @@ export function PrizeChart({
   final?: Match;
 }) {
   const example = currentPot === undefined;
-  const { format } = useContext(publicBoard);
-  const pot =
+  const { format, series } = useContext(publicBoard);
+  const retained =
     currentPot ??
     format.places *
       (format.fee - Math.round((format.fee * format.venueCut) / 100));
+  const pot = prizePool(retained, format.sponsors);
   const { champion, runnerUp, semi, quarter } = eventPrizes(
-    pot,
+    retained,
     format.split,
     final,
+    format.sponsors,
   );
   const walkover = final?.outcome === "Walkover";
+  if (series)
+    return (
+      <PrizeTable
+        format={format}
+        pot={retained}
+        series={series}
+        final={final}
+      />
+    );
 
   // An abandoned final means no prizes, so show a short message instead of the chart.
   if (final?.outcome === "Vacancy")

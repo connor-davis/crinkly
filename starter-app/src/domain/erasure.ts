@@ -157,3 +157,6 @@ export const alertRecords = (uid: string) => ({
 
 // The only fields an erased member profile may hold.
 export const erasedFields = ["role", "erased", "erasedAt"] as const;
+
+// Shared tables contain names from every week and are scrubbed and checked as whole-club records.
+export const seriesScopes = ["series", "publicSeries"] as const;

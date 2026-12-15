@@ -1578,3 +1578,97 @@ test("the alerts page lists messages, and tapping one marks it read and opens it
     await mine.delete();
   }
 });
+
+// Players can read the promises and series standings before signing in or entering.
+test("public tournament shows sponsor prizes and links to the live series standings", async ({
+  page,
+}) => {
+  const original = await ref.get();
+  const series = db.doc("publicSeries/aabbcc");
+  const entry = db.doc("events/" + demoTournament + "/entries/demo-player");
+  const originalEntry = await entry.get();
+  try {
+    const offer = {
+      name: "Waterfall Shop",
+      logo: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",
+      cash: 200,
+      multiplier: 2,
+      items: [{ what: "Meal voucher", count: 2, place: 1 }],
+    };
+    await ref.set({
+      ...demoBoard,
+      series: "aabbcc",
+      pot: 1000,
+      phase: "Registration",
+      matches: [],
+      format: { ...demoBoard.format, fee: 175, places: 12, sponsors: [offer] },
+    });
+    await series.set({
+      id: "aabbcc",
+      name: "Winter Cup",
+      tournaments: [demoTournament],
+      split: [70, 30],
+      phase: "Open",
+      pot: 2200,
+      standings: [{ name: "Series Leader", wins: 4, frames: 8, lost: 2 }],
+    });
+    await page.goto("/app/bracket");
+    await expect(
+      page.getByRole("heading", { name: "Before you enter" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("12 places · R175 entry fee", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("img", { name: "Waterfall Shop logo" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Prize table", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("table").filter({ hasText: "Meal voucher × 2" }),
+    ).toBeVisible();
+    await fits(page);
+    await page
+      .getByRole("link", { name: "View series standings and prizes" })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Winter Cup" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("1. Series Leader", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("4 wins · 6 frames", { exact: true }),
+    ).toBeVisible();
+    await series.update({
+      standings: [{ name: "Series Leader", wins: 5, frames: 10, lost: 2 }],
+    });
+    await expect(
+      page.getByText("5 wins · 8 frames", { exact: true }),
+    ).toBeVisible();
+    await fits(page);
+    await entry.delete();
+    await page.goto("/app/account");
+    await quickSignIn(page, "Player");
+    await page.goto("/app/player/entry");
+    await expect(
+      page.getByRole("heading", { name: "Before you enter" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("12 places · R175 entry fee", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("img", { name: "Waterfall Shop logo" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Submit entry" }),
+    ).toBeVisible();
+    await fits(page);
+  } finally {
+    await ref.set(original.data()!);
+    await series.delete();
+    if (originalEntry.exists) await entry.set(originalEntry.data()!);
+    else await entry.delete();
+  }
+});

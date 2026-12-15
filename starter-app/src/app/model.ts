@@ -47,6 +47,11 @@ export const board = z
     phase: z.string().optional(),
     // The format of the tournament: places, rounds, dates, fee and prize split.
     format: format.optional(),
+    pot: z.int().nonnegative().optional(),
+    series: z
+      .string()
+      .regex(/^[a-f0-9]{6}$/)
+      .optional(),
   })
   .strict();
 

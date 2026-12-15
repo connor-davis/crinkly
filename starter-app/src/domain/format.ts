@@ -1,6 +1,7 @@
 // The tournament format: how many places, what it costs, the day plan and the prize split.
 // Every size, id, race length and kickoff in the app comes from here.
 import { z } from "zod";
+import { sponsors } from "./sponsors";
 
 // One day, one minute, and South Africa's offset from UTC, in milliseconds.
 const day = 86400000,
@@ -49,7 +50,7 @@ export function bracketFor(places: number) {
 }
 
 // The prize split must be whole percents that add up to a hundred.
-const split = z
+export const prizeSplit = z
   .array(z.int().min(0).max(100))
   .min(1)
   .max(5)
@@ -64,7 +65,8 @@ export const format = z
     rounds: z.array(round).min(2).max(6),
     fee: z.int().min(0).max(2000),
     venueCut: z.int().min(0).max(50),
-    split,
+    split: prizeSplit,
+    sponsors: sponsors.optional(),
     answerBy: hhmm,
   })
   .superRefine((f, ctx) => {

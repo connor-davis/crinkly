@@ -4,6 +4,7 @@ import { Link, useParams } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, Maximize, Trophy } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { ScrollArea } from "../components/ui/scroll-area";
+import { TournamentDetails } from "../features/tournament/TournamentDetails";
 import { Bracket } from "../features/bracket/Bracket";
 import { TournamentPicker } from "../features/tournament/TournamentPicker";
 import { PublicView } from "../domain/week";
@@ -34,6 +35,7 @@ const PlayingRules = lazy(() =>
 export function BoardPage() {
   const { range, scheduled } = useContext(Week);
   const guest = useContext(PublicView);
+  const { format, pot, series } = useContext(publicBoard);
   return (
     <WithMatches>
       {(matches) => (
@@ -87,6 +89,7 @@ export function BoardPage() {
             </ScrollArea>
           )}
           <Bracket full matches={matches} />
+          <TournamentDetails format={format} pot={pot} series={series} />
         </>
       )}
     </WithMatches>

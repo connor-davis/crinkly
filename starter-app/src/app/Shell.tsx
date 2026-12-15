@@ -139,7 +139,9 @@ export function Shell() {
   }, [uid, grant]);
 
   // Pages anyone can read without signing in.
-  const spectator = !ownerTrial && ["/bracket", "/schedule"].includes(path);
+  const spectator =
+    !ownerTrial &&
+    (["/bracket", "/schedule"].includes(path) || path.startsWith("/series/"));
   const publicRoute =
     ["/rules", "/privacy", "/terms"].includes(path) || spectator;
   const guestView = !member && publicRoute;
@@ -324,6 +326,8 @@ export function Shell() {
           phase: data?.value?.phase,
           monday: data?.value?.monday,
           format,
+          pot: data?.value?.pot,
+          series: data?.value?.series,
           tournament: selected?.id,
           tournaments: listed?.list,
           loaded: !!listed,

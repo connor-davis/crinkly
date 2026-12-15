@@ -42,6 +42,17 @@ it("uses bounded read access and restores a typed encrypted snapshot to an empty
       ["registrationWindows/" + live]: { open: true },
       ["events/" + live + "/entries/entrant"]: { summary: "Entered" },
       ["events/" + live + "/views/organiser"]: { summary: "Organiser" },
+      "series/abcdef": {
+        id: "abcdef",
+        name: "Winter Cup",
+        standings: [{ name: "Backup Player", wins: 2 }],
+        players: ["entrant"],
+      },
+      "publicSeries/abcdef": {
+        id: "abcdef",
+        name: "Winter Cup",
+        standings: [{ name: "Backup Player", wins: 2 }],
+      },
       "members/owner": { role: "organiser" },
       "members/staff": { role: "staff" },
       "members/entrant": { role: "player" },
@@ -127,6 +138,8 @@ it("uses bounded read access and restores a typed encrypted snapshot to an empty
       for (const [path, size] of [
         ["tournaments", 1],
         ["history", 1],
+        ["series", 1],
+        ["publicSeries", 1],
         ["publicCompetitions", 2],
         ["registrationWindows", 1],
         ["events/" + live + "/entries", 1],
@@ -179,6 +192,11 @@ it("uses bounded read access and restores a typed encrypted snapshot to an empty
 
       // Two sample documents are left out of the snapshot on purpose.
       expect(data.documents).toHaveLength(Object.keys(fixture).length - 2);
+
+      const missingSeries = structuredClone(data);
+      delete missingSeries.counts.series;
+      expect(() => validate(missingSeries)).toThrow();
+      expect(data.counts.publicSeries).toBe(1);
 
       // Make a key pair for sealing the backup.
       const keys = generateKeyPairSync("rsa", {

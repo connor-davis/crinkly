@@ -102,7 +102,11 @@ export function PlayerReceipts({
         <div className="settingsGrid operationsGrid">
           {events.map(([week, { fee, award }]) => (
             <Card key={week} className="settingPanel min-w-0">
-              <h2>{weekDates(week.slice(0, 10)).range}</h2>
+              <h2>
+                {week.startsWith("series-")
+                  ? "Series winnings"
+                  : weekDates(week.slice(0, 10)).range}
+              </h2>
               {award && (
                 <div className="timeRow gold">
                   <strong className="inline-flex items-center gap-2">
@@ -112,6 +116,9 @@ export function PlayerReceipts({
                   <span>{money(award.amount)} awarded</span>
                 </div>
               )}
+              {award?.items?.map((item, i) => (
+                <p key={i}>Sponsor offer · {item}</p>
+              ))}
               {fee && (
                 <>
                   <div className="timeRow">

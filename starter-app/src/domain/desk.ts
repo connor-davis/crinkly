@@ -1,5 +1,7 @@
 // The input rules for the desk: what each action must look like, and what the desk screen shows.
 import { z } from "zod";
+import { newSeries } from "./series";
+import { sponsors, prizePool, type Sponsor } from "./sponsors";
 import { roles } from "../app/demo";
 import { match, type Match } from "../app/model";
 import { format, prizes as splitPrizes, roundStart } from "./format";
@@ -27,6 +29,7 @@ export const clubActions = [
   "role",
   "correctWarning",
   "create",
+  "settleSeries",
   "forgetRequest",
   "forgetCancel",
   "forget",
@@ -190,6 +193,12 @@ export const action = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ kind: z.literal("cancel"), reason: explanation }),
 
+  z.strictObject({ kind: z.literal("sponsors"), sponsors }),
+  z.strictObject({
+    kind: z.literal("settleSeries"),
+    series: z.string().regex(/^[a-f0-9]{6}$/),
+  }),
+
   // Creating a tournament, and a player joining it with their name and preferred slots.
   z.strictObject({
     kind: z.literal("create"),
@@ -198,6 +207,11 @@ export const action = z.discriminatedUnion("kind", [
     allowOverlap: z.boolean(),
     // The format is optional. The worker checks it, and falls back to today's week.
     format: z.unknown().optional(),
+    series: z
+      .string()
+      .regex(/^[a-f0-9]{6}$/)
+      .optional(),
+    newSeries: newSeries.optional(),
   }),
   z.strictObject({
     kind: z.literal("join"),
@@ -271,6 +285,10 @@ export const deskView = z.object({
   waiting: z.number(),
   confirmed: z.number(),
   pot: z.number(),
+  series: z
+    .string()
+    .regex(/^[a-f0-9]{6}$/)
+    .optional(),
   // What the bar has kept: the venue cut, and the fees of players who did not turn up. Organisers only.
   bar: z.number().optional(),
   // The tournament's format, which holds the fee, the day plan and the prize split.
@@ -493,6 +511,7 @@ export function eventPrizes(
   pot: number,
   split: readonly number[],
   final?: Match,
+  sponsors?: readonly Sponsor[],
 ) {
   if (
     final?.id === "Final" &&
@@ -500,5 +519,5 @@ export function eventPrizes(
     final.outcome === "Vacancy"
   )
     return { champion: 0, runnerUp: 0, semi: 0, quarter: 0 };
-  return prizes(pot, split);
+  return prizes(prizePool(pot, sponsors), split);
 }

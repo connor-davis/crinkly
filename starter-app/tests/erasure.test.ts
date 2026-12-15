@@ -81,6 +81,8 @@ async function everything(env: RulesTestEnvironment) {
     const db = ctx.firestore();
     for (const name of [
       "tournaments",
+      "series",
+      "publicSeries",
       "history",
       "publicCompetitions",
       "requests",
@@ -655,6 +657,16 @@ async function seedClub(env: RulesTestEnvironment) {
       name: "Al Smith",
       side: "a",
     });
+    for (const folder of ["series", "publicSeries"])
+      batch.set(db.doc(folder + "/abcdef"), {
+        id: "abcdef",
+        name: "Winter Cup",
+        phase: "Open",
+        pot: 100,
+        tournaments: [tid],
+        ...(folder === "series" ? { players: ["u1"] } : {}),
+        standings: [{ name: "Al Smith", wins: 2, frames: 4, lost: 1 }],
+      });
     batch.set(db.doc(statementPath("u1")), { [tid]: { revision: 3 } });
     await batch.commit();
   });

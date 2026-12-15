@@ -58,6 +58,7 @@ it("lets an operation for one tournament write only that tournament's records", 
       revision: 1,
       lastOperation: "older",
       pot: 0,
+      format: defaultFormat("2027-02-08"),
       fixtures: [],
     });
     await env.withSecurityRulesDisabled(async (ctx) => {
@@ -198,6 +199,9 @@ it.each([
         const batch = admin.batch();
         batch.set(admin.doc(root + "internal/access"), { ownerEmail: email });
         batch.set(admin.doc(root + "internal/setup"), { ownerEmail: email });
+        batch.set(admin.doc(root + "publicSeries/abcdef"), {
+          name: "Private series",
+        });
         for (const edition of ["staff", "organiser"])
           batch.set(admin.doc(root + "handbooks/" + edition), {
             edition,
@@ -217,6 +221,24 @@ it.each([
           firebase: { sign_in_provider: "google.com", identities: {} },
         })
         .firestore() as unknown as Firestore;
+
+      // The owner rehearsal keeps its public-shaped series private, including bounded list reads.
+      await assertSucceeds(getDoc(doc(owner, root + "publicSeries/abcdef")));
+      await assertFails(
+        env
+          .unauthenticatedContext()
+          .firestore()
+          .doc(root + "publicSeries/abcdef")
+          .get(),
+      );
+      await assertFails(
+        env
+          .unauthenticatedContext()
+          .firestore()
+          .collection(root + "publicSeries")
+          .limit(50)
+          .get(),
+      );
 
       // Switch the app into owner-trial mode, then start the checker.
       vi.stubEnv("MODE", "owner-trial");

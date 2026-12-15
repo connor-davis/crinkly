@@ -32,6 +32,11 @@ export function ownerRules(source: string) {
       publicList,
       "allow list: if signedIn() && resource.data.published == true && request.query.limit <= 50;",
     )
+    .replace("allow get: if true;", "allow get: if signedIn() || canProcess();")
+    .replace(
+      "allow list: if request.query.limit <= 50 || (canProcess() && request.query.limit <= 100);",
+      "allow list: if (signedIn() && request.query.limit <= 50) || (canProcess() && request.query.limit <= 100);",
+    )
     .replaceAll("/documents/", "/documents/trials/owner/")
     .replace(
       "match /databases/{database}/documents {",

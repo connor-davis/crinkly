@@ -17,10 +17,11 @@ import {
   writeBatch,
   type Firestore,
 } from "../app/data";
-import { inboxPath, subscriptionPath } from "../app/paths";
+import { inboxPath, memberPath, subscriptionPath } from "../app/paths";
 import type { State } from "../domain/competition";
 import { answerWindow, playDates } from "../domain/dayCheck";
-import { notices, type Notice } from "../domain/notices";
+import type { Series } from "../domain/series";
+import { notices, seriesNotices, type Notice } from "../domain/notices";
 import { finishedPhases } from "../domain/tournaments";
 import { digest } from "./requests";
 
@@ -103,6 +104,11 @@ async function deliverOne(
   const id = await messageId(n);
   const key = n.uid + "/" + id;
   if (sent.has(key)) return;
+  const member = await getDocFromServer(doc(db, memberPath(n.uid)));
+  if (member.get("erasing") || member.get("erased")) {
+    sent.add(key);
+    return;
+  }
   const ref = doc(db, inboxPath(n.uid) + "/" + id);
   if ((await getDocFromServer(ref)).exists()) {
     sent.add(key);
@@ -202,7 +208,25 @@ export function watchNotices(db: Firestore, push?: Push) {
     },
     () => console.error("Messages stopped listening"),
   );
+  const stopSeries = onSnapshot(
+    query(collection(db, "series"), where("phase", "==", "Settled")),
+    { includeMetadataChanges: true },
+    (snap) => {
+      if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+      const due = snap.docs.flatMap((d) => seriesNotices(d.data() as Series));
+      running = running.then(async () => {
+        for (const n of due) {
+          if (/^sample-\d+$/.test(n.uid)) continue;
+          await deliverOne(db, push, n, sent).catch(() =>
+            console.error("Series message not saved"),
+          );
+        }
+      });
+    },
+    () => console.error("Series messages stopped listening"),
+  );
   return () => {
+    stopSeries();
     stopped = true;
     clearTimeout(timer);
     stop();

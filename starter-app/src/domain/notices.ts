@@ -1,4 +1,5 @@
 // The private messages due for players; delivery and duplicate suppression belong to the worker.
+import type { Series } from "./series";
 import type { State } from "./competition";
 import {
   answerWindow,
@@ -131,4 +132,24 @@ export function notices(state: State, now: number): Notice[] {
       );
   }
   return due;
+}
+
+// A settled series tells every placed account once, including an item-only or zero-cash place.
+export function seriesNotices(series: Series): Notice[] {
+  if (series.phase !== "Settled") return [];
+  return (series.settlements ?? []).map((row) => ({
+    uid: row.player,
+    purpose: "seriesSettled",
+    tournament: series.id,
+    date: "settled",
+    title: "Series settled",
+    body:
+      series.name +
+      ": place " +
+      row.place +
+      ", R" +
+      row.amount +
+      ". Collect any prizes from the organiser.",
+    link: "/app/series/" + series.id,
+  }));
 }

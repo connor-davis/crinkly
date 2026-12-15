@@ -23,6 +23,9 @@ import { z } from "zod";
 import { PlayerReceipts } from "./PlayerReceipts";
 import { tools } from "./TournamentSettings";
 import { Member, Removals } from "./MemberRow";
+import { SeriesCard } from "./Series";
+import { TournamentDetails } from "./TournamentDetails";
+import { SponsorSettings } from "./SponsorSettings";
 import { DayCheckCard } from "./DayCheckCard";
 import { Entry } from "./PlayerEntry";
 import { Stage } from "./Stage";
@@ -130,7 +133,7 @@ export function Tournament({
         : notice;
   // The shared desk state, and the tournament it belongs to.
   const d = desk;
-  const { tournament, tournaments, format } = useContext(publicBoard);
+  const { tournament, tournaments, format, series } = useContext(publicBoard);
 
   // The last request sent, so a retry can reuse the same request id.
   const pending = useRef<{ key: string; id: string } | null>(null);
@@ -270,6 +273,10 @@ export function Tournament({
           }
           className={users ? "min-w-0" : "settingsGrid operationsGrid"}
         >
+          {role === "player" &&
+            ["/player/entry", "/player/register"].includes(path) && (
+              <TournamentDetails format={format} series={series ?? d.series} />
+            )}
           {separate ? (
             <>
               {role === "organiser" && path === "/organiser/review" && (
@@ -403,6 +410,14 @@ export function Tournament({
             d.current >= roundSize(formatOf(d), 0) && (
               <Attendance d={d} send={send} />
             )}
+          {role === "organiser" &&
+            path === "/organiser/tournament" &&
+            d.series && <SeriesCard id={d.series} send={send} />}
+          {role === "organiser" &&
+            path === "/organiser/tournament" &&
+            ["Registration", "Draw review", "Confirmation"].includes(
+              d.phase,
+            ) && <SponsorSettings key={d.revision} d={d} send={send} />}
           {role === "organiser" && path === "/organiser/tournament" && (
             <TournamentList
               tournaments={tournaments ?? []}

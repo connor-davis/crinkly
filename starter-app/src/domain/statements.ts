@@ -25,8 +25,12 @@ const fee = z.strictObject({
 
 // The prize part of a statement: the place the player finished in, and the prize money.
 const award = z.strictObject({
-  place: z.enum(["Champion", "Runner-up", "Semi-finalist", "Quarter-finalist"]),
+  place: z.union([
+    z.enum(["Champion", "Runner-up", "Semi-finalist", "Quarter-finalist"]),
+    z.string().regex(/^Series place [1-9][0-9]*$/),
+  ]),
   amount: z.int().nonnegative(),
+  items: z.array(z.string()).optional(),
 });
 
 // One player's statement for one week. It needs a fee, a prize, or both.
@@ -40,7 +44,7 @@ export const statement = z
 
 // All statements, keyed by tournament id (its Monday date, then six hex digits).
 export const statements = z.record(
-  z.string().regex(/^\d{4}-\d\d-\d\d(-[0-9a-f]{6})?$/),
+  z.string().regex(/^(?:\d{4}-\d\d-\d\d(-[0-9a-f]{6})?|series-[0-9a-f]{6})$/),
   statement,
 );
 
@@ -76,13 +80,14 @@ export function personalRecords(s: State) {
   // Step 2: add prize records, but only once the competition is complete and the final is approved.
   const final = s.fixtures.at(-1);
   if (
+    !s.series &&
     s.phase === "Complete" &&
     final?.id === "Final" &&
     final.status === "Approved" &&
     final.outcome !== "Vacancy"
   ) {
     // Work out how the pot is split between the places.
-    const split = eventPrizes(s.pot, s.format.split, final);
+    const split = eventPrizes(s.pot, s.format.split, final, s.format.sponsors);
     // A prize goes to the real entrant of a side, and never to a sample entry. Places that pay nothing are skipped.
     const given: {
       player: string;
@@ -98,7 +103,7 @@ export function personalRecords(s: State) {
       const entrant = s.entries.find(
         (e) => e.name === m[side] && s.seats.includes(e.player),
       );
-      if (!entrant || m.empty?.includes(side) || !amount) return;
+      if (!entrant || m.empty?.includes(side)) return;
       given.push({ player: entrant.player, place, amount });
     };
 
@@ -128,7 +133,27 @@ export function personalRecords(s: State) {
       champion.amount += total - given.reduce((n, g) => n + g.amount, 0);
     for (const { player, place, amount } of given) {
       if (s.entries.find((e) => e.player === player)?.sample) continue;
-      records.set(player, { ...records.get(player), award: { place, amount } });
+      const numbers =
+        place === "Champion"
+          ? [1]
+          : place === "Runner-up"
+            ? [2]
+            : place === "Semi-finalist"
+              ? [3, 4]
+              : [5];
+      const items = (s.format.sponsors ?? []).flatMap((sponsor) =>
+        sponsor.items
+          .filter(
+            (item) =>
+              typeof item.place === "number" && numbers.includes(item.place),
+          )
+          .map((item) => item.what + " × " + item.count),
+      );
+      if (amount || items.length)
+        records.set(player, {
+          ...records.get(player),
+          award: { place, amount, ...(items.length ? { items } : {}) },
+        });
     }
   }
 

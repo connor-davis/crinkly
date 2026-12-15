@@ -27,6 +27,8 @@ export const publicBoard = createContext<{
   monday?: string;
   // The format of the selected tournament, or today's week when it has none.
   format: Format;
+  pot?: number;
+  series?: string;
   // The selected tournament's id (the featured one unless "?t=" names another), and every published tournament. Loaded is false until the first answer.
   tournament?: string;
   tournaments?: Tournament[];

@@ -1,4 +1,5 @@
 // The player's Tournaments page: every open and upcoming tournament with its details, before they enter.
+import { TournamentDetails } from "./TournamentDetails";
 import { useContext } from "react";
 import { Link } from "@tanstack/react-router";
 import { Banknote, CalendarDays, Clock, Users } from "lucide-react";
@@ -96,6 +97,9 @@ function TournamentCard({ t, past }: { t: Tournament; past?: boolean }) {
           {f.places} places, plus a reserve list
         </p>
       </div>
+      <Disclosure title="Dates, prizes and sponsors">
+        <TournamentDetails format={f} pot={t.pot} series={t.series} />
+      </Disclosure>
       {past ? (
         <Button asChild variant="outline" className="min-h-11">
           <Link to="/bracket" search={{ t: t.id }}>

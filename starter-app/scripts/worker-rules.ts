@@ -45,6 +45,8 @@ function backupAccess(source: string) {
       return request.query.limit <= 40 && backupReader();
     }
     match /tournaments/{id} { allow list: if backupPage(); }
+    match /series/{id} { allow list: if backupPage(); }
+    match /publicSeries/{id} { allow list: if backupPage(); }
     match /clubAudit/{id} { allow list: if backupPage(); }
     match /erasureAudit/{id} { allow list: if backupPage(); }
     match /publicCompetitions/{id} { allow list: if backupPage(); }

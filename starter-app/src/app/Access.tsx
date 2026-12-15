@@ -58,8 +58,17 @@ const roleText = {
 
 // The access page. It shows the sign-in screen, the role settings or tools, or a message explaining why access is refused.
 export function Access() {
-  const { cached, matches, phase, monday, paused, tournament, loaded } =
-    useContext(publicBoard);
+  const {
+    cached,
+    matches,
+    phase,
+    monday,
+    paused,
+    tournament,
+    loaded,
+    format,
+    series,
+  } = useContext(publicBoard);
 
   const { uid, role, failed, ready, profile, demo, relisten } =
     useContext(session);
@@ -162,6 +171,8 @@ export function Access() {
       waiting: 0,
       confirmed: 0,
       pot: 0,
+      format,
+      ...(series ? { series } : {}),
       current: 0,
       attendance: {},
       paid: [],

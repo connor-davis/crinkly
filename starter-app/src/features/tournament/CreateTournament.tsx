@@ -1,6 +1,10 @@
 // A small form that creates a tournament: a name, a Monday and whether others may share the dates.
 // The "More options" panel changes the places, fee, prize split and the day plan.
 import { useEffect, useState } from "react";
+import { PrizeTable, SponsorsEditor } from "./Sponsors";
+import { useOpenSeries } from "./Series";
+import { newSeries as newSeriesSchema } from "../../domain/series";
+import { prizePool, type Sponsor } from "../../domain/sponsors";
 import { Alert } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
@@ -8,13 +12,6 @@ import { Choice } from "../../components/Choice";
 import { Disclosure } from "../../components/Disclosure";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableRow,
-} from "../../components/ui/table";
 import { tournamentName, type Desk } from "../../domain/desk";
 import {
   addDays,
@@ -24,7 +21,6 @@ import {
   fits,
   format as formatSchema,
   layout,
-  prizes,
   roundSize,
   slots,
   type Format,
@@ -203,6 +199,23 @@ function RoundPlan({
 // The create form. The worker checks the dates again, and refuses a clash.
 // When the finished tournament is given, open incidents and refunds hold the button back.
 export function CreateTournament({ send, d }: { send: Send; d?: Desk }) {
+  const seriesList = useOpenSeries();
+  const [series, setSeries] = useState("");
+  const [seriesName, setSeriesName] = useState("");
+  const [seriesSplit, setSeriesSplit] = useState("70,30");
+  const [seriesSponsors, setSeriesSponsors] = useState<Sponsor[]>([]);
+  const newSeries = {
+    name: seriesName.trim(),
+    split: seriesSplit.split(",").map(Number),
+    ...(seriesSponsors.length ? { sponsors: seriesSponsors } : {}),
+  };
+  const parsedSeries = newSeriesSchema.safeParse(newSeries);
+  const seriesValid = series !== "new" || parsedSeries.success;
+  const seriesPlan =
+    series === "new"
+      ? parsedSeries.data
+      : seriesList.find((s) => s.id === series);
+
   // What the organiser has typed or picked so far.
   const [name, setName] = useState("");
   const [draft, setMonday] = useState<string>();
@@ -269,7 +282,6 @@ export function CreateTournament({ send, d }: { send: Send; d?: Desk }) {
   // A sample pot: every place paid, less the bar's cut. It shows what each place would win.
   const pot =
     plan.places * (plan.fee - Math.round((plan.fee * plan.venueCut) / 100));
-  const prize = prizes(pot, plan.split);
 
   return (
     <>
@@ -344,6 +356,54 @@ export function CreateTournament({ send, d }: { send: Send; d?: Desk }) {
             </div>
             <small role="status">Total {total}%</small>
           </fieldset>
+          <SponsorsEditor
+            value={plan.sponsors ?? []}
+            onChange={(sponsors) => edit({ ...plan, sponsors })}
+          />
+          <Disclosure title="Series">
+            <Label>
+              Weekly prizes or series
+              <Choice
+                label="Series"
+                value={series}
+                onChange={(v) => setSeries(v ?? "")}
+                options={[
+                  { value: "", label: "Weekly prizes" },
+                  { value: "new", label: "New series" },
+                  ...seriesList.map((s) => ({ value: s.id, label: s.name })),
+                ]}
+              />
+            </Label>
+            {series === "new" && (
+              <div className="grid gap-3">
+                <Label>
+                  Series name
+                  <Input
+                    maxLength={40}
+                    value={seriesName}
+                    onChange={(e) => setSeriesName(e.target.value)}
+                  />
+                </Label>
+                <Label>
+                  Series prize percentages (comma separated)
+                  <Input
+                    value={seriesSplit}
+                    onChange={(e) => setSeriesSplit(e.target.value)}
+                  />
+                </Label>
+                <SponsorsEditor
+                  value={seriesSponsors}
+                  onChange={setSeriesSponsors}
+                />
+                {!seriesValid && (
+                  <p role="alert">
+                    Give the series a name and prize shares adding up to 100%.
+                    Check the sponsor offers.
+                  </p>
+                )}
+              </div>
+            )}
+          </Disclosure>
           {plan.rounds.map((r, i) => (
             <RoundPlan
               key={i}
@@ -371,27 +431,29 @@ export function CreateTournament({ send, d }: { send: Send; d?: Desk }) {
           </ul>
         </Alert>
       )}
-      <Table>
-        <caption>
-          Sample prizes for a pot of R{pot} ({plan.places} entries less the
-          venue cut)
-        </caption>
-        <TableBody>
-          {[
-            ["1st", prize.champion],
-            ["2nd", prize.runnerUp],
-            ...(plan.split.length > 2
-              ? [["3rd and 4th, each", prize.semi]]
-              : []),
-            ...(plan.split.length > 4 ? [["5th, each", prize.quarter]] : []),
-          ].map(([place, amount]) => (
-            <TableRow key={place}>
-              <TableHead scope="row">{place}</TableHead>
-              <TableCell>R{amount}</TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+      <p>Sample prizes with {plan.places} paid entries, after the venue cut.</p>
+      <PrizeTable format={plan} pot={pot} series={series || undefined} />
+      {seriesPlan && (
+        <>
+          <p>
+            Series prize example with this week's paid places added to the pot
+            so far.
+          </p>
+          <PrizeTable
+            title="Series prize table"
+            individual
+            format={{
+              ...plan,
+              split: seriesPlan.split,
+              sponsors: seriesPlan.sponsors,
+            }}
+            pot={
+              ("pot" in seriesPlan ? (seriesPlan.pot as number) : 0) +
+              prizePool(pot, plan.sponsors)
+            }
+          />
+        </>
+      )}
       <WeekPlan
         monday={validMonday(monday) ? monday : earliest}
         format={plan}
@@ -400,6 +462,7 @@ export function CreateTournament({ send, d }: { send: Send; d?: Desk }) {
       <Button
         disabled={
           !valid ||
+          !seriesValid ||
           !validMonday(monday) ||
           !!problems.length ||
           (!!d && (openIncidents(d) || pendingRefunds(d)))
@@ -410,7 +473,16 @@ export function CreateTournament({ send, d }: { send: Send; d?: Desk }) {
             name: name.trim(),
             monday,
             allowOverlap,
-            ...(changed && { format: plan }),
+            ...(changed && { format: parsed.success ? parsed.data : plan }),
+            ...(series === "new"
+              ? {
+                  newSeries: parsedSeries.success
+                    ? parsedSeries.data
+                    : newSeries,
+                }
+              : series
+                ? { series }
+                : {}),
           })
         }
       >

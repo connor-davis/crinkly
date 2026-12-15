@@ -1,5 +1,7 @@
 // Cash advances, the organiser's ledger, refund or credit choices, and the player's settlement panel.
 
+import { PrizeTable } from "../tournament/Sponsors";
+import { sponsorship } from "../../domain/sponsors";
 import { useEffect, useState } from "react";
 import { Banknote } from "lucide-react";
 import { Disclosure } from "../../components/Disclosure";
@@ -151,7 +153,12 @@ function total(d: Props["d"], state: string) {
 export function Ledger({ d, send }: Props) {
   const format = formatOf(d);
   const final = d.fixtures.at(-1);
-  const split = eventPrizes(d.pot, format.split, final);
+  const split = eventPrizes(
+    d.series ? 0 : d.pot,
+    format.split,
+    final,
+    d.series ? [] : format.sponsors,
+  );
   const requested = (d.ledger ?? []).filter(
     (r) => r.state === "Refund requested",
   );
@@ -177,6 +184,11 @@ export function Ledger({ d, send }: Props) {
             items={[
               [d.paid.length + " paid", "R" + format.fee + " per player"],
               ["Kept by the bar", "R" + (d.bar ?? 0)],
+              ["Sponsor cash", "R" + sponsorship(format.sponsors).cash],
+              [
+                "Entry pot multiplier",
+                "×" + sponsorship(format.sponsors).multiplier,
+              ],
               ...(abandoned
                 ? [["Prizes", "None awarded"] as [string, string]]
                 : [
@@ -208,6 +220,12 @@ export function Ledger({ d, send }: Props) {
               ["Refunds due", total(d, "Refund due")],
               ["Refunded", total(d, "Refunded")],
             ]}
+          />
+          <PrizeTable
+            format={format}
+            pot={d.pot}
+            final={final}
+            series={d.series}
           />
           <p>
             Check the counted cash against the ledger and set aside outstanding

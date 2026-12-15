@@ -21,6 +21,8 @@ const eventCollections = ["applications", "entries", "views", "duties"];
 // Every top-level collection that the snapshot reads.
 const collections = [
   "tournaments",
+  "series",
+  "publicSeries",
   "publicCompetitions",
   "registrationWindows",
   "requests",
@@ -171,6 +173,11 @@ export function validate(data: Snapshot) {
   const statements = "statements";
   if (!Object.hasOwn(data.counts, statements) && counts[statements] === 0)
     delete counts[statements];
+
+  // Snapshots from before series existed may omit their empty collection counts.
+  for (const folder of ["series", "publicSeries"])
+    if (!Object.hasOwn(data.counts, folder) && counts[folder] === 0)
+      delete counts[folder];
 
   // The counts we worked out must match the counts in the file.
   assert.deepEqual(counts, data.counts);

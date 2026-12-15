@@ -36,6 +36,7 @@ import { Route as PlayerReceiptsRouteImport } from "./routes/player/receipts";
 import { Route as PlayerRegisterRouteImport } from "./routes/player/register";
 import { Route as PlayerSwapsRouteImport } from "./routes/player/swaps";
 import { Route as PlayerTournamentsRouteImport } from "./routes/player/tournaments";
+import { Route as SeriesSeriesIdRouteImport } from "./routes/series.$seriesId";
 import { Route as StaffIndexRouteImport } from "./routes/staff/index";
 import { Route as StaffAttendanceRouteImport } from "./routes/staff/attendance";
 import { Route as StaffIncidentsRouteImport } from "./routes/staff/incidents";
@@ -178,6 +179,11 @@ const PlayerTournamentsRoute = PlayerTournamentsRouteImport.update({
   path: "/player/tournaments",
   getParentRoute: () => rootRouteImport,
 } as any);
+const SeriesSeriesIdRoute = SeriesSeriesIdRouteImport.update({
+  id: "/series/$seriesId",
+  path: "/series/$seriesId",
+  getParentRoute: () => rootRouteImport,
+} as any);
 const StaffIndexRoute = StaffIndexRouteImport.update({
   id: "/staff/",
   path: "/staff/",
@@ -235,6 +241,7 @@ export interface FileRoutesByFullPath {
   "/player/register": typeof PlayerRegisterRoute;
   "/player/swaps": typeof PlayerSwapsRoute;
   "/player/tournaments": typeof PlayerTournamentsRoute;
+  "/series/$seriesId": typeof SeriesSeriesIdRoute;
   "/staff/attendance": typeof StaffAttendanceRoute;
   "/staff/incidents": typeof StaffIncidentsRoute;
   "/staff/scoring": typeof StaffScoringRoute;
@@ -270,6 +277,7 @@ export interface FileRoutesByTo {
   "/player/register": typeof PlayerRegisterRoute;
   "/player/swaps": typeof PlayerSwapsRoute;
   "/player/tournaments": typeof PlayerTournamentsRoute;
+  "/series/$seriesId": typeof SeriesSeriesIdRoute;
   "/staff/attendance": typeof StaffAttendanceRoute;
   "/staff/incidents": typeof StaffIncidentsRoute;
   "/staff/scoring": typeof StaffScoringRoute;
@@ -306,6 +314,7 @@ export interface FileRoutesById {
   "/player/register": typeof PlayerRegisterRoute;
   "/player/swaps": typeof PlayerSwapsRoute;
   "/player/tournaments": typeof PlayerTournamentsRoute;
+  "/series/$seriesId": typeof SeriesSeriesIdRoute;
   "/staff/attendance": typeof StaffAttendanceRoute;
   "/staff/incidents": typeof StaffIncidentsRoute;
   "/staff/scoring": typeof StaffScoringRoute;
@@ -343,6 +352,7 @@ export interface FileRouteTypes {
     | "/player/register"
     | "/player/swaps"
     | "/player/tournaments"
+    | "/series/$seriesId"
     | "/staff/attendance"
     | "/staff/incidents"
     | "/staff/scoring"
@@ -378,6 +388,7 @@ export interface FileRouteTypes {
     | "/player/register"
     | "/player/swaps"
     | "/player/tournaments"
+    | "/series/$seriesId"
     | "/staff/attendance"
     | "/staff/incidents"
     | "/staff/scoring"
@@ -413,6 +424,7 @@ export interface FileRouteTypes {
     | "/player/register"
     | "/player/swaps"
     | "/player/tournaments"
+    | "/series/$seriesId"
     | "/staff/attendance"
     | "/staff/incidents"
     | "/staff/scoring"
@@ -449,6 +461,7 @@ export interface RootRouteChildren {
   PlayerRegisterRoute: typeof PlayerRegisterRoute;
   PlayerSwapsRoute: typeof PlayerSwapsRoute;
   PlayerTournamentsRoute: typeof PlayerTournamentsRoute;
+  SeriesSeriesIdRoute: typeof SeriesSeriesIdRoute;
   StaffAttendanceRoute: typeof StaffAttendanceRoute;
   StaffIncidentsRoute: typeof StaffIncidentsRoute;
   StaffScoringRoute: typeof StaffScoringRoute;
@@ -650,6 +663,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof PlayerTournamentsRouteImport;
       parentRoute: typeof rootRouteImport;
     };
+    "/series/$seriesId": {
+      id: "/series/$seriesId";
+      path: "/series/$seriesId";
+      fullPath: "/series/$seriesId";
+      preLoaderRoute: typeof SeriesSeriesIdRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
     "/staff/": {
       id: "/staff/";
       path: "/staff";
@@ -721,6 +741,7 @@ const rootRouteChildren: RootRouteChildren = {
   PlayerRegisterRoute: PlayerRegisterRoute,
   PlayerSwapsRoute: PlayerSwapsRoute,
   PlayerTournamentsRoute: PlayerTournamentsRoute,
+  SeriesSeriesIdRoute: SeriesSeriesIdRoute,
   StaffAttendanceRoute: StaffAttendanceRoute,
   StaffIncidentsRoute: StaffIncidentsRoute,
   StaffScoringRoute: StaffScoringRoute,

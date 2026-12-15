@@ -32,6 +32,8 @@ import {
   knockoutTimes,
   type Format,
 } from "./format";
+import { prizePool } from "./sponsors";
+import { seriesId } from "./series";
 import { allocate, type Entry } from "./draw";
 import { blocker, finished, tournamentId } from "./tournaments";
 
@@ -274,6 +276,11 @@ export function apply(
     return s;
   }
 
+  if (a.kind === "settleSeries") {
+    requireState(admin, "Only organisers can settle a series.");
+    return s;
+  }
+
   // Creating a tournament. The new one starts in registration.
   if (a.kind === "create") {
     requireState(admin, "Only organisers can create a tournament.");
@@ -297,6 +304,10 @@ export function apply(
           : (e as Error).message,
       );
     }
+    requireState(
+      !(a.series && a.newSeries),
+      "Choose an existing series or create one.",
+    );
     const c = calendar(a.monday, format);
 
     // The new week must start before its registration window opens.
@@ -330,6 +341,7 @@ export function apply(
       ...blank(),
       id: tournamentId(a.monday, key),
       name: a.name,
+      ...(a.series || a.newSeries ? { series: a.series ?? seriesId(key) } : {}),
       format,
       allowOverlap: a.allowOverlap,
       monday: a.monday,
@@ -342,6 +354,15 @@ export function apply(
 
   // Every other action needs a week that already exists.
   requireState(s.monday);
+  if (a.kind === "sponsors") {
+    requireState(
+      admin &&
+        ["Registration", "Draw review", "Confirmation"].includes(s.phase),
+      "Sponsors can only change before play starts.",
+    );
+    s.format = checkFormat({ ...s.format, sponsors: a.sponsors }, s.monday);
+    return s;
+  }
   const c = calendar(s.monday, s.format);
 
   // Only loopback rehearsals omit the server transaction time.
@@ -1227,12 +1248,17 @@ export function apply(
 // It throws if anything is off, so a broken state is never shown.
 export function verify(s: State) {
   // The prizes must add up exactly to the pot, or to nothing when the final is vacant.
-  const prize = eventPrizes(s.pot, s.format.split, s.fixtures.at(-1));
+  const prize = eventPrizes(
+    s.pot,
+    s.format.split,
+    s.fixtures.at(-1),
+    s.format.sponsors,
+  );
   const total =
     prize.champion + prize.runnerUp + prize.semi * 2 + prize.quarter * 4;
   requireState(
     new Set(s.paid).size === s.paid.length &&
-      (total === s.pot ||
+      (total === prizePool(s.pot, s.format.sponsors) ||
         (total === 0 && s.fixtures.at(-1)?.outcome === "Vacancy")),
   );
 
@@ -1321,6 +1347,7 @@ export function project(s: State, role: Role, uid: string): Desk {
     pot: role === "player" ? 0 : s.pot,
     ...(role === "organiser" ? { bar: s.bar } : {}),
     format: s.format,
+    ...(s.series ? { series: s.series } : {}),
     current: s.current,
     attendance: s.attendance,
     paid: s.paid,

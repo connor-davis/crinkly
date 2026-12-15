@@ -73,7 +73,7 @@ export function Stage({
     // Final match, who won it, and the prize amounts.
     const m = d.fixtures.at(-1)!,
       w = m.advance ?? (m.x > m.y ? "a" : "b"),
-      p = eventPrizes(d.pot, format.split, m);
+      p = eventPrizes(d.pot, format.split, m, format.sponsors);
 
     // Ways the event can end early or by walkover.
     const abandoned = m.outcome === "Vacancy";
@@ -87,17 +87,19 @@ export function Stage({
         )}
         <Bout m={m} />
         <p>
-          {abandoned
-            ? "No title or prizes. Reconcile fee returns and entry credits before creating the next tournament."
-            : walkover
-              ? "Final walkover · 0–0. The champion receives the full R" +
-                p.champion +
-                " retained pot. Pay out manually after checking cash."
-              : "Champion R" +
-                p.champion +
-                " · Runner-up R" +
-                p.runnerUp +
-                ". Pay out manually after checking cash."}
+          {d.series && !abandoned
+            ? "The whole pool rolls into the series. No weekly prizes are paid."
+            : abandoned
+              ? "No title or prizes. Reconcile fee returns and entry credits before creating the next tournament."
+              : walkover
+                ? "Final walkover · 0–0. The champion receives the full R" +
+                  p.champion +
+                  " retained pot. Pay out manually after checking cash."
+                : "Champion R" +
+                  p.champion +
+                  " · Runner-up R" +
+                  p.runnerUp +
+                  ". Pay out manually after checking cash."}
         </p>
         {admin && d.phase === "Reconciliation" && (
           <CloseEvent key={d.revision} d={d} send={send} />

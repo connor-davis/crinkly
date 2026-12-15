@@ -52,6 +52,7 @@ import { erasedFingerprint, erasureBlock } from "../domain/erasure";
 import { runErasure } from "./erasure";
 import { rebuild, topTen } from "../domain/standings";
 import { firstMatch, operationsView } from "../domain/operations";
+import { prepareSeries, verifySeries } from "./series";
 import { watchDeadlines } from "./deadlines";
 import { watchNotices, type Push } from "./notify";
 import { roundSize, slots } from "../domain/format";
@@ -819,6 +820,24 @@ export async function processRequest(
         system,
       );
 
+      // Refuse a format that would change during parsing before the rules compare it with the submitted action.
+      if (a.kind === "create" && a.format !== undefined)
+        requireState(
+          equal(after.format, a.format),
+          "Check sponsor names and items for spaces at either end.",
+        );
+      const series = await prepareSeries(
+        tx,
+        db,
+        before,
+        after,
+        a,
+        id,
+        clubWide && a.kind !== "create"
+          ? (club.get("revision") ?? 0) + 1
+          : before.revision + 1,
+      );
+
       // Club-wide actions that change no tournament, such as a role change or a warning correction.
       if (clubWide && a.kind !== "create") {
         // Each one moves the club revision forward by one.
@@ -903,6 +922,7 @@ export async function processRequest(
 
         // No domain decisions beyond this point. The entire publication is atomic.
         warnings.write();
+        series?.write();
         if (a.kind === "role") tx.update(member(a.target), { role: a.role });
         if (a.kind === "forgetRequest")
           tx.update(member(uid), { erasureRequested: true });
@@ -930,6 +950,7 @@ export async function processRequest(
           at: serverTimestamp(),
         });
         tx.set(receipt, {
+          ...(series ? { series: series.sid, seriesHash: series.hash } : {}),
           uid,
           role,
           week: "",
@@ -1106,6 +1127,8 @@ export async function processRequest(
         resume: "Play resumed",
         correction: "Last frame removed",
         create: "Tournament created",
+        sponsors: "Sponsors updated",
+        settleSeries: "Series settled",
         role: "Role changed",
         join: "Entry received",
         fill: "Test field filled",
@@ -1222,6 +1245,7 @@ export async function processRequest(
 
       // No domain decisions or parsing beyond this point. The entire publication is atomic.
       warnings.write();
+      series?.write();
 
       // Save the prepay receipt, so the same reference cannot be used again.
       if (registry && a.kind === "prepay")
@@ -1289,6 +1313,7 @@ export async function processRequest(
 
       // The receipt lets a later check confirm that this exact command was saved.
       tx.set(receipt, {
+        ...(series ? { series: series.sid, seriesHash: series.hash } : {}),
         uid,
         role,
         week,
@@ -1496,6 +1521,14 @@ export async function checkPublication(
 
     // Warnings must still match the receipt, and the current state must pass the rules.
     await verifyWarnings(tx, db, saved);
+    if (saved.get("series"))
+      await verifySeries(
+        tx,
+        db,
+        saved.get("series"),
+        id,
+        saved.get("seriesHash"),
+      );
     if (!tid || !current) return;
     verify(current);
     // A place change in the receipt must still exist in the private tournament history.
@@ -1631,6 +1664,8 @@ export function publicBoard(event: State) {
     monday: event.monday || undefined,
     phase: event.phase,
     format: event.format,
+    pot: event.pot,
+    ...(event.series ? { series: event.series } : {}),
     // Early phases show no matches. In confirmation, declined seats show as open places.
     matches: ["Registration", "Draw review", "Cancelled"].includes(event.phase)
       ? []

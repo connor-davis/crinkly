@@ -2,6 +2,7 @@
 // in every record, deletes their own records, rebuilds the ratings and finishes by leaving a bare member profile.
 // It works in small batches, so a club with many records fits Firestore's limits. Every step is safe to repeat,
 // so a restart resumes where it stopped and the finished job leaves exactly one audit record.
+import { seriesBoard, type Series } from "../domain/series";
 import {
   collection,
   doc,
@@ -40,6 +41,7 @@ import {
   formerPlayer,
   leaks,
   scrubbed,
+  seriesScopes,
   type Identity,
 } from "../domain/erasure";
 import { rebuild, topTen } from "../domain/standings";
@@ -257,6 +259,46 @@ export async function runErasure(db: Firestore, options: ErasureOptions = {}) {
       for (const d of await list(db, folder))
         groups.push([{ kind: "delete", ref: d.ref, tally: "alerts" }]);
 
+    // Use the name from the last approved appearance, matching the standings rebuild even after earlier erasures.
+    const states = new Map(
+      [...history, ...tournaments].map((d) => [d.id, d.data() as State]),
+    );
+    const seriesLabels = new Map<string, string>();
+    for (const d of await list(db, "series")) {
+      let replacement = formerPlayer;
+      for (const tid of d.get("tournaments") ?? []) {
+        const event = states.get(tid);
+        if (
+          event?.fixtures.some(
+            (m) =>
+              m.status === "Approved" &&
+              m.outcome !== "Vacancy" &&
+              (["a", "b"] as const).some(
+                (side, i) =>
+                  !m.empty?.includes(side) &&
+                  m.seats?.[i] >= 0 &&
+                  event.seats[m.seats[i]] === target,
+              ),
+          )
+        )
+          replacement = label(tid);
+      }
+      seriesLabels.set(d.id, replacement);
+    }
+    for (const folder of seriesScopes)
+      for (const d of await list(db, folder)) {
+        const r = scrubbed(d.data(), who(), seriesLabels.get(d.id));
+        if (r.changed)
+          groups.push([
+            {
+              kind: "set",
+              ref: d.ref,
+              data: r.value as DocumentData,
+              tally: "series",
+            },
+          ]);
+      }
+
     // Records that name people but belong to no one tournament, or to many.
     for (const d of await list(db, "clubAudit"))
       changed(d, undefined, "audits");
@@ -264,17 +306,30 @@ export async function runErasure(db: Firestore, options: ErasureOptions = {}) {
       const tid = d.get("tournament");
       const r = scrubbed(d.data(), who(tid), label(tid));
 
+      const sid = d.get("series");
+      let seriesHash: string | undefined;
+      if (sid) {
+        const mirror = await getDocFromServer(doc(db, "publicSeries/" + sid));
+        const cleaned = scrubbed(mirror.data(), who(), seriesLabels.get(sid));
+        const nextHash = await digest(
+          JSON.stringify(seriesBoard(cleaned.value as Series)),
+        );
+        if (nextHash !== d.get("seriesHash")) seriesHash = nextHash;
+      }
+
       // The player's own receipts also lose their fingerprint, which is a guessable hash of their request.
       const mine =
         d.get("uid") === target && d.get("fingerprint") !== erasedFingerprint;
-      if (r.changed || mine)
+      if (r.changed || mine || seriesHash)
         groups.push([
           {
             kind: "set",
             ref: d.ref,
-            data: mine
-              ? { ...(r.value as DocumentData), fingerprint: erasedFingerprint }
-              : (r.value as DocumentData),
+            data: {
+              ...(r.value as DocumentData),
+              ...(mine ? { fingerprint: erasedFingerprint } : {}),
+              ...(seriesHash ? { seriesHash } : {}),
+            },
             tally: "receipts",
             also: mine ? "fingerprints" : undefined,
           },
@@ -497,6 +552,9 @@ export async function findTraces(
       ))
         check(d, tid);
   }
+
+  for (const folder of seriesScopes)
+    for (const d of await list(db, folder)) check(d);
 
   // Club-wide records and the player's own records.
   for (const d of await list(db, "clubAudit")) check(d);
