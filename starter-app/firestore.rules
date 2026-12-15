@@ -34,24 +34,29 @@ service cloud.firestore {
       allow get: if signedIn() && uid == request.auth.uid && hasRole('player');
       allow create: if signedIn() && uid == request.auth.uid && validApplication(event,request.resource.data);
     }
+    // Anyone may read published boards, one at a time or fifty at a time. Boards hold no private data.
     match /publicCompetitions/{event} {
       allow get: if resource.data.published == true;
+      allow list: if resource.data.published == true && request.query.limit <= 50;
     }
-    // Roles are now club wide, so these per-tournament reads name the one live tournament until tournaments are split.
+    // A tournament id is its Monday, then six lowercase hex digits taken from the request that created it.
+    function validTid(tid) {
+      return tid.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-f0-9]{6}$');
+    }
     match /events/{event}/weeks/{week}/audit/{id} {
-      allow get: if event == 'winter-cup' && hasRole('organiser');
-      allow list: if event == 'winter-cup' && hasRole('organiser') && request.query.limit <= 50;
+      allow get: if validTid(event) && hasRole('organiser');
+      allow list: if validTid(event) && hasRole('organiser') && request.query.limit <= 50;
     }
     match /club/ratings {
       allow get: if hasRole('organiser');
-      allow create, update: if publishing() && request.resource.data.week == season().monday &&
-        request.resource.data.revision == season().revision && operation().ratingHash is string;
+      allow create, update: if publishing() && request.resource.data.week == tournament().monday &&
+        request.resource.data.revision == tournament().revision && operation().ratingHash is string;
     }
     match /events/{event}/views/{role} {
-      allow get: if event == 'winter-cup' && role in ['organiser','staff'] && hasRole(role);
+      allow get: if validTid(event) && role in ['organiser','staff'] && hasRole(role);
     }
     match /events/{event}/entries/{uid} {
-      allow get: if event == 'winter-cup' && signedIn() && request.auth.uid == uid && hasRole('player');
+      allow get: if validTid(event) && signedIn() && request.auth.uid == uid && hasRole('player');
     }
     function verified() {
       return signedIn() && request.auth.token.email_verified == true;
@@ -77,19 +82,35 @@ service cloud.firestore {
     match /publicCompetitions/installation {
       allow update: if claim(request.auth.uid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ready']);
     }
-    function season() {
-      return getAfter(/databases/$(database)/documents/internal/season).data;
+    // The record of the last operation saved. Every operation writes it, so the rules can find that operation.
+    function control() {
+      return getAfter(/databases/$(database)/documents/club/control).data;
     }
     function operation() {
-      let id = season().lastOperation;
+      let id = control().lastOperation;
       return getAfter(/databases/$(database)/documents/operations/$(id)).data;
+    }
+    // Operations that change the whole club, such as a role change, name no tournament.
+    function ownsTournament() {
+      return operation().get('tournament', '') != '';
+    }
+    // The tournament the operation in progress belongs to, as it will be after the commit.
+    function tournament() {
+      return getAfter(/databases/$(database)/documents/tournaments/$(operation().tournament)).data;
     }
     // In the ordinary app a connected organiser processes submitted actions.
     function canProcess() {
       return organiser();
     }
     function publishing() {
-      return canProcess() && operation().operator == request.auth.uid && operation().at == request.time && operation().revision == season().revision;
+      return canProcess() && operation().operator == request.auth.uid && operation().at == request.time &&
+        (ownsTournament()
+          ? operation().revision == tournament().revision && tournament().lastOperation == control().lastOperation
+          : operation().revision == control().revision);
+    }
+    // The operation in progress may write the records of this one tournament, and no other.
+    function publishingFor(tid) {
+      return publishing() && ownsTournament() && operation().tournament == tid;
     }
     match /members/{uid} {
       allow get: if signedIn() && request.auth.uid == uid;
@@ -103,7 +124,7 @@ service cloud.firestore {
         request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 28 &&
         request.resource.data.picture is string && request.resource.data.picture.size() <= 30000 &&
         (request.resource.data.picture == '' || request.resource.data.picture.matches('data:image/jpeg;base64,[a-zA-Z0-9+/=]+'));
-      allow update: if uid != request.auth.uid && publishing() &&
+      allow update: if uid != request.auth.uid && publishing() && !ownsTournament() &&
         operation().action.kind == 'role' && operation().role == 'organiser' && operation().uid != uid && operation().action.target == uid &&
         request.resource.data.role in ['organiser','staff','player'] && operation().action.role == request.resource.data.role &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role']);
@@ -113,8 +134,8 @@ service cloud.firestore {
         (organiser() || (edition == 'staff' && hasRole('staff')));
     }
     // Every staff member can run any night while a competition is open.
-    function staffAction(action) {
-      let event = get(/databases/$(database)/documents/internal/season).data;
+    function staffAction(tid, action) {
+      let event = get(/databases/$(database)/documents/tournaments/$(tid)).data;
       let fixture = event.current;
       return !(event.phase in ['Complete','Abandoned','Cancelled']) &&
         (action.kind != 'prepay' || (event.phase in ['Confirmation','Playing'] &&
@@ -128,23 +149,27 @@ service cloud.firestore {
           event.fixtures[fixture].get('empty',[]).size() == 0 &&
           !('hold' in event.fixtures[fixture])));
     }
-    function validPlayerSettlement(action, week) {
-      let event = get(/databases/$(database)/documents/internal/season).data;
-      let entry = get(/databases/$(database)/documents/events/winter-cup/entries/$(request.auth.uid)).data.desk;
+    function validPlayerSettlement(tid, action, week) {
+      let event = get(/databases/$(database)/documents/tournaments/$(tid)).data;
+      let entry = get(/databases/$(database)/documents/events/$(tid)/entries/$(request.auth.uid)).data.desk;
       return action.kind == 'settlementChoice' && action.keys().hasOnly(['kind','choice']) &&
         action.choice in ['Refund','Credit'] && event.monday == week &&
         event.phase == 'Reconciliation' && entry.monday == week && entry.mySettlement == 'Choose';
     }
     function validRequest(uid,d) {
       return verified() && request.auth.uid == uid && d.uid == uid && hasRole(d.role) &&
-        d.keys().hasOnly(['uid','role','id','week','revision','action','pendingAt','at']) &&
+        d.keys().hasOnly(['uid','role','id','week','tournament','revision','action','pendingAt','at']) &&
         d.id is string && d.id.matches('[a-f0-9-]{36}') && d.week is string && d.week.size() <= 10 &&
         d.revision is int && d.revision >= 0 && d.at == request.time && d.pendingAt == request.time &&
         d.action is map && d.action.size() <= 6 &&
+        (d.action.kind in ['role','correctWarning','create']
+          ? !('tournament' in d)
+          : (d.tournament is string && validTid(d.tournament) &&
+             exists(/databases/$(database)/documents/tournaments/$(d.tournament)))) &&
         (d.role == 'organiser' ||
         (d.role == 'player' && (d.action.kind in ['join','confirm','decline','withdraw','swap','respond'] ||
-         validPlayerSettlement(d.action,d.week))) ||
-        (d.role == 'staff' && staffAction(d.action) && d.action.kind in ['attendance','check','cash','prepay','incident','frame','break','timeout','lag','approve']));
+         validPlayerSettlement(d.tournament,d.action,d.week))) ||
+        (d.role == 'staff' && staffAction(d.tournament,d.action) && d.action.kind in ['attendance','check','cash','prepay','incident','frame','break','timeout','lag','approve']));
     }
     match /requests/{uid} {
       allow get: if signedIn() && request.auth.uid == uid || organiser();
@@ -157,12 +182,16 @@ service cloud.firestore {
     }
     match /operations/{id} {
       allow get: if organiser();
-      allow create: if publishing() && id == season().lastOperation &&
-         request.resource.data.keys().hasOnly(['uid','role','week','ownSeat','fingerprint','revision','action','operator','at','submitted','warnings','statements','ratingHash']) &&
+      allow create: if publishing() && id == control().lastOperation &&
+         request.resource.data.keys().hasOnly(['uid','role','week','tournament','ownSeat','fingerprint','revision','action','operator','at','submitted','warnings','statements','ratingHash']) &&
+         (request.resource.data.action.kind in ['role','correctWarning']
+           ? !('tournament' in request.resource.data)
+           : (request.resource.data.tournament is string && validTid(request.resource.data.tournament))) &&
          matchesRequest(id,request.resource.data) && warningPublication(request.resource.data, id);
     }
-    function warningKey(week, fixture, side) {
-      return week + '_' + fixture + '_' + side;
+    // The tournament id, not just the week, so two tournaments in one week never share a key.
+    function warningKey(tid, fixture, side) {
+      return tid + '_' + fixture + '_' + side;
     }
     function warningAfter(key) {
       return getAfter(/databases/$(database)/documents/noShowWarnings/$(key)).data;
@@ -211,7 +240,7 @@ service cloud.firestore {
         (result.outcome == 'Vacancy' || result.get('advance', '') != side);
     }
     function savedWarning(prior, next, action, side, keys, id) {
-      let key = warningKey(prior.monday, prior.fixtures[prior.current].id, side);
+      let key = warningKey(prior.id, prior.fixtures[prior.current].id, side);
       return absentSide(prior, next, action, side) &&
         !prior.seats[warningSeat(prior, side)].matches('^sample-[0-9]+$')
         ? key in keys && warningAfter(key).operation == id
@@ -229,8 +258,8 @@ service cloud.firestore {
               : keys.size() == 0));
     }
     function confirmedWarningPublication(op, id, keys) {
-      let prior = get(/databases/$(database)/documents/internal/season).data;
-      let next = season();
+      let prior = get(/databases/$(database)/documents/tournaments/$(op.tournament)).data;
+      let next = tournament();
       return noShowTransition(prior, next, op.action.kind)
         ? op.role == 'organiser' && warningKeysForFixture(prior, keys) &&
           (op.action.kind != 'finalReview' || verifiedFinalAbsences(prior, next, op.action)) &&
@@ -240,7 +269,7 @@ service cloud.firestore {
     }
     function warningKeysForFixture(prior, keys) {
       let fixture = prior.fixtures[prior.current].id;
-      return keys.hasOnly([warningKey(prior.monday, fixture, 'a'), warningKey(prior.monday, fixture, 'b')]);
+      return keys.hasOnly([warningKey(prior.id, fixture, 'a'), warningKey(prior.id, fixture, 'b')]);
     }
     function verifiedFinalAbsences(prior, next, action) {
       let empty = prior.fixtures[prior.current].get('empty', []);
@@ -252,18 +281,18 @@ service cloud.firestore {
     }
     function validNewWarning(key, warning) {
       let op = operation();
-      let prior = get(/databases/$(database)/documents/internal/season).data;
-      let next = season();
+      let prior = get(/databases/$(database)/documents/tournaments/$(op.tournament)).data;
+      let next = tournament();
       return op.role == 'organiser' && key in op.get('warnings', []) &&
         noShowTransition(prior, next, op.action.kind) &&
-        warning.keys().hasOnly(['week','fixture','side','player','name','seat','operation','at']) &&
+        warning.keys().hasOnly(['tournament','week','fixture','side','player','name','seat','operation','at']) &&
         warning.side in ['a','b'] && absentSide(prior, next, op.action, warning.side) &&
-        warning.week == prior.monday && warning.fixture == prior.fixtures[prior.current].id &&
-        key == warningKey(warning.week, warning.fixture, warning.side) &&
+        warning.tournament == prior.id && warning.week == prior.monday && warning.fixture == prior.fixtures[prior.current].id &&
+        key == warningKey(warning.tournament, warning.fixture, warning.side) &&
         warning.seat == warningSeat(prior, warning.side) &&
         warning.player == prior.seats[warning.seat] && !warning.player.matches('^sample-[0-9]+$') &&
         warning.name == prior.fixtures[prior.current][warning.side] &&
-        warning.operation == next.lastOperation && warning.at == request.time;
+        warning.operation == control().lastOperation && warning.at == request.time;
     }
     function validWarningCorrection(key) {
       let op = operation();
@@ -274,7 +303,7 @@ service cloud.firestore {
         op.action.reason.size() <= 240 && op.action.reason.matches('(?s).*\\S.*') &&
         !('correctedBy' in resource.data) &&
         change.diff(resource.data).affectedKeys().hasOnly(['correctedBy','correctedAt']) &&
-        change.correctedBy == season().lastOperation && change.correctedAt == request.time;
+        change.correctedBy == control().lastOperation && change.correctedAt == request.time;
     }
     match /noShowWarnings/{key} {
       allow get: if canProcess();
@@ -286,6 +315,7 @@ service cloud.firestore {
     function matchesRequest(id,d) {
       let source=get(/databases/$(database)/documents/requests/$(d.uid)).data;
       return source.id == id && source.action == d.action && source.pendingAt == d.submitted && source.role == d.role &&
+        (d.action.kind == 'create' ? !('tournament' in source) : source.get('tournament', '') == d.get('tournament', '')) &&
         get(/databases/$(database)/documents/members/$(d.uid)).data.role == d.role;
     }
     match /club/community {
@@ -298,61 +328,86 @@ service cloud.firestore {
         request.resource.data.revision is int &&
         request.resource.data.revision == (resource == null ? 1 : resource.data.revision + 1);
     }
-    match /events/winter-cup/views/prizes {
-      allow get: if verified() && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role in ['player','staff','organiser'];
-      allow create, update: if publishing() && request.resource.data.keys().hasOnly(['pot','monday'])
+    match /events/{event}/views/prizes {
+      allow get: if validTid(event) && verified() && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role in ['player','staff','organiser'];
+      allow create, update: if publishingFor(event) && request.resource.data.keys().hasOnly(['pot','monday'])
         && request.resource.data.pot is int && request.resource.data.pot >= 0
-        && request.resource.data.pot == season().pot && request.resource.data.monday == season().monday;
+        && request.resource.data.pot == tournament().pot && request.resource.data.monday == tournament().monday;
     }
     match /club/topTen {
       allow get: if verified() && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role in ['player','staff','organiser'];
       allow create, update: if publishing() && operation().action.kind in ['release','rebuild','finish']
         && request.resource.data.keys().hasOnly(['players','revision']) && request.resource.data.players.size()<=10
-        && request.resource.data.revision==season().revision;
+        && request.resource.data.revision==tournament().revision;
     }
-    match /internal/season {
-      allow get: if organiser();
-      allow create: if request.resource.data.revision == 1 && publishing();
-      allow update: if request.resource.data.revision == resource.data.revision + 1 && publishing();
+    match /club/control {
+      allow get: if canProcess();
+      allow create, update: if publishing() && request.resource.data.keys().hasOnly(['lastOperation','revision']) &&
+        request.resource.data.revision == (resource == null ? 0 : resource.data.revision) +
+          (operation().action.kind in ['role','correctWarning'] ? 1 : 0);
     }
-    match /history/{week} {
-      allow read: if organiser();
-      allow list: if canProcess() && resource.data.phase in ['Complete','Abandoned'];
-      allow create: if publishing() && operation().action.kind == 'start' && request.resource.data.monday == week &&
-        request.resource.data.phase in ['Complete','Abandoned','Cancelled'] && get(/databases/$(database)/documents/internal/season).data == request.resource.data;
+    match /clubAudit/{id} {
+      allow get: if hasRole('organiser');
+      allow list: if hasRole('organiser') && request.query.limit <= 50;
+      allow create: if publishing() && !ownsTournament() && control().lastOperation == id && operation().week == '' &&
+        request.resource.data.at == request.time && request.resource.data.revision == operation().revision;
+    }
+    // A tournament's private state. Only the processor reads it, and only the operation in progress writes it.
+    match /tournaments/{tid} {
+      allow get, list: if canProcess();
+      allow create: if publishingFor(tid) && validTid(tid) && operation().action.kind == 'create' &&
+        request.resource.data.id == tid && request.resource.data.revision == 1 &&
+        request.resource.data.phase == 'Registration' &&
+        request.resource.data.monday == operation().action.monday &&
+        request.resource.data.name == operation().action.name &&
+        request.resource.data.allowOverlap == operation().action.allowOverlap &&
+        tid == request.resource.data.monday + '-' + tid.split('-')[3] &&
+        control().lastOperation.matches(tid.split('-')[3] + '.*');
+      allow update: if publishingFor(tid) && request.resource.data.id == tid &&
+        request.resource.data.revision == resource.data.revision + 1 &&
+        request.resource.data.monday == resource.data.monday &&
+        request.resource.data.name == resource.data.name &&
+        request.resource.data.allowOverlap == resource.data.allowOverlap;
+    }
+    // A finished tournament is archived under its id, and the archive follows later settlements.
+    match /history/{tid} {
+      allow get, list: if canProcess();
+      allow create, update: if publishingFor(tid) && validTid(tid) &&
+        request.resource.data.phase in ['Complete','Abandoned','Cancelled'] &&
+        getAfter(/databases/$(database)/documents/tournaments/$(tid)).data == request.resource.data;
     }
     match /advanceReceipts/{key} {
       allow get: if organiser();
       allow create: if publishing() && operation().action.kind == 'prepay' && request.resource.data.amount == 100 &&
-        request.resource.data.operation == season().lastOperation && request.resource.data.at == request.time;
+        request.resource.data.operation == control().lastOperation && request.resource.data.at == request.time;
     }
-    match /events/winter-cup/weeks/{week}/audit/{id} {
-      allow create: if publishing() && season().lastOperation == id && operation().week == week &&
-        request.resource.data.at == request.time && request.resource.data.revision == season().revision;
+    match /events/{event}/weeks/{week}/audit/{id} {
+      allow create: if publishingFor(event) && control().lastOperation == id && operation().week == week &&
+        request.resource.data.at == request.time && request.resource.data.revision == tournament().revision;
     }
-    match /events/winter-cup/views/{role} {
-      allow create, update: if publishing() && (
-        role in ['staff','organiser'] && request.resource.data.desk.revision == season().revision);
-      allow delete: if publishing() && role == 'staff' && season().phase in ['Setup','Complete','Abandoned','Cancelled'];
+    match /events/{event}/views/{role} {
+      allow create, update: if publishingFor(event) && (
+        role in ['staff','organiser'] && request.resource.data.desk.revision == tournament().revision);
+      allow delete: if publishingFor(event) && role == 'staff' && tournament().phase in ['Setup','Complete','Abandoned','Cancelled'];
     }
     match /statements/{uid} {
       allow get: if (verified() && request.auth.uid == uid && hasRole('player')) || canProcess();
       allow create, update: if publishing() && uid in operation().statements &&
-        request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasOnly([season().monday]) &&
-        request.resource.data[season().monday].revision == season().revision &&
-        request.resource.data[season().monday].keys().hasOnly(['revision','fee','award']);
+        request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasOnly([tournament().id]) &&
+        request.resource.data[tournament().id].revision == tournament().revision &&
+        request.resource.data[tournament().id].keys().hasOnly(['revision','fee','award']);
     }
-    match /events/winter-cup/entries/{uid} {
-      allow create, update: if publishing() && request.resource.data.desk.revision == season().revision;
-      allow delete: if publishing() && operation().action.kind == 'role' && operation().action.target == uid;
+    match /events/{event}/entries/{uid} {
+      allow create, update: if publishingFor(event) && request.resource.data.desk.revision == tournament().revision;
     }
-    match /publicCompetitions/winter-cup {
-      allow create, update: if publishing() &&
-        request.resource.data.keys().hasOnly(['published','matches','phase','monday']) &&
-        request.resource.data.published == true && request.resource.data.phase == season().phase &&
-        request.resource.data.monday == season().monday &&
-        ((season().phase in ['Registration','Draw review','Cancelled'] && request.resource.data.matches == []) ||
-        (season().phase in ['Confirmation','Playing','Reconciliation','Complete','Abandoned'] && request.resource.data.matches == season().fixtures && request.resource.data.matches.size()==15));
+    match /publicCompetitions/{tid} {
+      allow create, update: if publishingFor(tid) && validTid(tid) &&
+        request.resource.data.keys().hasOnly(['published','matches','phase','monday','id','name']) &&
+        request.resource.data.published == true && request.resource.data.phase == tournament().phase &&
+        request.resource.data.id == tid && request.resource.data.name == tournament().name &&
+        request.resource.data.monday == tournament().monday &&
+        ((tournament().phase in ['Registration','Draw review','Cancelled'] && request.resource.data.matches == []) ||
+        (tournament().phase in ['Confirmation','Playing','Reconciliation','Complete','Abandoned'] && request.resource.data.matches == tournament().fixtures && request.resource.data.matches.size()==15));
     }
     match /{path=**} { allow read, write: if false; }
   }

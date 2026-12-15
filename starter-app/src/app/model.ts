@@ -31,11 +31,13 @@ export const match = z
   })
   .strict();
 
-// The public board: the matches, plus the event date and phase.
+// The public board: the matches, plus the tournament id, name, date and phase.
 export const board = z
   .object({
     published: z.literal(true),
     matches: z.array(match),
+    id: z.string().optional(),
+    name: z.string().optional(),
     monday: z.iso.date().optional(),
     phase: z.string().optional(),
   })

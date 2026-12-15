@@ -25,11 +25,6 @@ batch.create(db.doc("publicCompetitions/installation"), {
   demo: false,
 });
 
-// Creates the sample winter cup competition with no matches.
-batch.create(db.doc("publicCompetitions/winter-cup"), {
-  published: true,
-  matches: [],
-});
 await batch.commit();
 
 // Adds the handbook pages.

@@ -1,5 +1,5 @@
 // Main tournament screen: sends organiser and staff actions, tracks requests and picks the right panel.
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useContext } from "react";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import { Card } from "../../components/ui/card";
@@ -12,7 +12,7 @@ import {
 } from "../operations/Operations";
 import { areas, type Match } from "../../app/model";
 import { type Role } from "../../app/demo";
-import { type Action, type Desk } from "../../domain/desk";
+import { type Action, type Desk, clubActions } from "../../domain/desk";
 import { weekDates } from "../../domain/week";
 import { call } from "../../app/api";
 import { RejectedRequest } from "../../processor/requests";
@@ -23,7 +23,8 @@ import { tools } from "./TournamentSettings";
 import { Member } from "./MemberRow";
 import { Entry } from "./PlayerEntry";
 import { Stage } from "./Stage";
-import { WeekPlan, firstMonday, validMonday } from "./WeekPicker";
+import { TournamentList } from "./TournamentList";
+import { publicBoard } from "../../app/sessionContext";
 
 // Re-exported so other screens can import Settings from this file.
 export { Settings } from "./TournamentSettings";
@@ -124,11 +125,9 @@ export function Tournament({
             ? savedMessage(latest.result)
             : "Awaiting a decision."))
         : notice;
-  // The shared desk state, and the Monday picked for a new tournament.
+  // The shared desk state, and the tournament it belongs to.
   const d = desk;
-  const [draft, setMonday] = useState<string>();
-  const earliest = firstMonday(d?.monday ?? "");
-  const monday = draft && draft >= earliest ? draft : earliest;
+  const { tournament, tournaments } = useContext(publicBoard);
 
   // The last request sent, so a retry can reuse the same request id.
   const pending = useRef<{ key: string; id: string } | null>(null);
@@ -154,19 +153,21 @@ export function Tournament({
     setNotice("");
     try {
       // Reuse the same id for an identical action, so a retry cannot double-submit.
-      const key = JSON.stringify([d.revision, action]);
+      const club = (clubActions as readonly string[]).includes(action.kind);
+      const key = JSON.stringify([d.revision, action, tournament]);
       if (pending.current?.key !== key)
         pending.current = { key, id: crypto.randomUUID() };
       pendingRequest(trackingKey, pending.current.id);
       setWaiting(pending.current.id);
+      // Club-wide actions belong to no tournament, so they carry no tournament, week or revision.
       const result = await call("act", {
-        week: d.monday,
+        week: club ? "" : d.monday,
         id: pending.current.id,
-        revision: d.revision,
+        revision: club ? 0 : d.revision,
+        ...(club ? {} : { tournament }),
         action,
       });
       pending.current = null;
-      if (action.kind === "start") setMonday(undefined);
       setNotice(result.pending ? "" : savedMessage(result.revision));
     } catch (e) {
       if (e instanceof RejectedRequest) pending.current = null;
@@ -321,8 +322,6 @@ export function Tournament({
                     uid={uid}
                     key={d.phase}
                     practice={practice}
-                    monday={monday}
-                    setMonday={setMonday}
                     d={d}
                     send={send}
                     admin={role === "organiser"}
@@ -331,13 +330,7 @@ export function Tournament({
               </Card>
               <Card className="settingPanel">
                 {d.phase === "Setup" ? (
-                  validMonday(monday) ? (
-                    <WeekPlan monday={monday} />
-                  ) : (
-                    <p>
-                      Select a Monday to preview the registration timetable.
-                    </p>
-                  )
+                  <p>Create a tournament to open registration.</p>
                 ) : (
                   <>
                     <h2>Field overview</h2>
@@ -387,6 +380,9 @@ export function Tournament({
             path === "/organiser/tournament" &&
             d.phase === "Playing" &&
             d.current >= 8 && <Attendance d={d} send={send} />}
+          {role === "organiser" && path === "/organiser/tournament" && (
+            <TournamentList tournaments={tournaments ?? []} />
+          )}
         </fieldset>
       )}
       {!users && !live && (

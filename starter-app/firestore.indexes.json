@@ -255,6 +255,81 @@
       "collectionGroup": "views",
       "fieldPath": "desk",
       "indexes": []
+    },
+    {
+      "collectionGroup": "tournaments",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "tournaments",
+      "fieldPath": "activity",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "tournaments",
+      "fieldPath": "attendance",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "tournaments",
+      "fieldPath": "entries",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "tournaments",
+      "fieldPath": "fixtures",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "tournaments",
+      "fieldPath": "frames",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "tournaments",
+      "fieldPath": "incidents",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "tournaments",
+      "fieldPath": "payments",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "tournaments",
+      "fieldPath": "proposals",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "tournaments",
+      "fieldPath": "phase",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "history",
+      "fieldPath": "monday",
+      "indexes": [
+        {
+          "order": "DESCENDING",
+          "queryScope": "COLLECTION"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "publicCompetitions",
+      "fieldPath": "published",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        }
+      ]
     }
   ]
 }

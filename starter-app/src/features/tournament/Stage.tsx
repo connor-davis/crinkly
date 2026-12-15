@@ -12,8 +12,7 @@ import { useEventTime } from "./tournamentTime";
 import { Table } from "./MatchTable";
 import { CloseEvent } from "./CloseEvent";
 import { ReviewHolds } from "./ReviewHolds";
-import { StartTournament } from "./StartTournament";
-import { MondayPicker, validMonday } from "./WeekPicker";
+import { CreateTournament } from "./CreateTournament";
 import { type Send, openIncidents } from "./tournamentShared";
 
 // Shows the right panel for the current tournament phase, for organisers and staff.
@@ -22,16 +21,12 @@ export function Stage({
   d,
   send,
   admin,
-  monday,
-  setMonday,
   practice,
 }: {
   d: Desk;
   send: Send;
   admin: boolean;
-  monday: string;
   uid: string;
-  setMonday: (s: string) => void;
   practice: boolean;
 }) {
   const now = useEventTime(d);
@@ -41,7 +36,7 @@ export function Stage({
   const beforeRelease = timed && !!dates && now < dates.release;
   const beforeLock = timed && !!dates && now < dates.lock;
 
-  // A cancelled event can only be archived, and the next one started, by the organiser.
+  // A cancelled event can only be reviewed, and the next one created, by the organiser.
   if (d.phase === "Cancelled")
     return (
       <>
@@ -51,15 +46,7 @@ export function Stage({
             <Link to="/organiser/payments" className="textLink">
               Review refunds
             </Link>
-            <MondayPicker
-              previous={d.monday}
-              value={monday}
-              label="Next competition Monday"
-              onChange={setMonday}
-            />
-            <StartTournament d={d} send={send} monday={monday}>
-              Archive and start next tournament
-            </StartTournament>
+            <CreateTournament send={send} d={d} />
           </>
         )}
       </>
@@ -89,7 +76,7 @@ export function Stage({
         <Bout m={m} />
         <p>
           {abandoned
-            ? "No title or prizes. Reconcile fee returns and entry credits before starting the next tournament."
+            ? "No title or prizes. Reconcile fee returns and entry credits before creating the next tournament."
             : walkover
               ? "Final walkover · 0–0. The champion receives the full R" +
                 p.champion +
@@ -104,20 +91,7 @@ export function Stage({
           <CloseEvent key={d.revision} d={d} send={send} />
         )}
         {admin && d.phase !== "Reconciliation" && (
-          <>
-            <MondayPicker
-              previous={d.monday}
-              value={monday}
-              label="Next tournament Monday"
-              onChange={setMonday}
-            />
-            {!validMonday(monday) && (
-              <p role="alert">Choose a Monday to begin the competition week.</p>
-            )}
-            <StartTournament d={d} send={send} monday={monday}>
-              Archive and start next tournament
-            </StartTournament>
-          </>
+          <CreateTournament send={send} d={d} />
         )}
       </>
     );
@@ -130,25 +104,7 @@ export function Stage({
   // One panel for each set-up phase, from Setup through to Confirmation.
   switch (d.phase) {
     case "Setup":
-      return (
-        <>
-          <h2>Competition week</h2>
-          <div className="accountPhoto" aria-hidden="true" />
-          <p>16 singles players · 8 qualifiers · R100 cash entry</p>
-          <MondayPicker
-            previous={d.monday}
-            value={monday}
-            label="Competition Monday"
-            onChange={setMonday}
-          />
-          {!validMonday(monday) && (
-            <p role="alert">Choose a Monday to begin the competition week.</p>
-          )}
-          <StartTournament d={d} send={send} monday={monday}>
-            {timed ? "Schedule registration" : "Open registration"}
-          </StartTournament>
-        </>
-      );
+      return <CreateTournament send={send} />;
     case "Registration":
       return (
         <>

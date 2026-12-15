@@ -8,6 +8,13 @@ import { expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import type { Firestore } from "firebase/firestore";
 import { ownerRules } from "../scripts/owner-rules";
+import { tournamentId } from "../src/domain/tournaments";
+import {
+  boardPath,
+  eventPath,
+  historyPath,
+  tournamentPath,
+} from "../src/app/paths";
 
 import { ownerProcessorRules } from "../scripts/worker-rules";
 
@@ -31,7 +38,10 @@ it.each([false, true])(
     // Document paths used by the trial.
     const root = "trials/owner/";
     const install = root + "publicCompetitions/installation";
-    const board = root + "publicCompetitions/winter-cup";
+    // The first request creates the tournament, so its id is known before it is sent.
+    const firstRequest = randomUUID();
+    const tid = tournamentId("2027-02-08", firstRequest);
+    const board = root + boardPath(tid);
     const nominee = root + "internal/setup";
     const member = root + "members/";
     const email = "nominee@example.test";
@@ -60,7 +70,6 @@ it.each([false, true])(
         if (worker)
           batch.set(admin.doc(root + "internal/processor"), {
             uid: "machine",
-            event: "winter-cup",
             enabled: true,
           });
         batch.set(admin.doc(nominee), { ownerEmail: email });
@@ -125,7 +134,7 @@ it.each([false, true])(
 
       // The owner sees the trial board, but not the real competition.
       expect((await owner.doc(board).get()).get("matches")).toEqual([]);
-      await assertFails(owner.doc("publicCompetitions/winter-cup").get());
+      await assertFails(owner.doc(boardPath(tid)).get());
 
       // The owner cannot change who the owner is.
       await assertFails(
@@ -160,7 +169,7 @@ it.each([false, true])(
 
       // The worker cannot read the season, handbooks, community settings or requests.
       if (worker) {
-        await assertFails(machine.doc("internal/season").get());
+        await assertFails(machine.doc(tournamentPath(tid)).get());
         await assertFails(machine.doc(root + "handbooks/staff").get());
         await assertFails(machine.doc(root + "club/community").get());
         await assertFails(
@@ -182,8 +191,14 @@ it.each([false, true])(
       try {
         // Run the setup actions, checking each one is accepted.
         let revision = 0;
+        let processed = 0;
         for (const action of [
-          { kind: "start", monday: "2027-02-08" },
+          {
+            kind: "create",
+            name: "Trial Cup",
+            monday: "2027-02-08",
+            allowOverlap: false,
+          },
           { kind: "fill" },
           { kind: "draw" },
           { kind: "release" },
@@ -191,36 +206,50 @@ it.each([false, true])(
           { kind: "prepay", seat: 0, reference: "trial-123" },
         ]) {
           const result = await submit(db, "owner", {
-            id: randomUUID(),
+            id: revision ? randomUUID() : firstRequest,
             week: revision ? "2027-02-08" : "",
             revision,
+            ...(revision ? { tournament: tid } : {}),
             action,
           });
+          processed++;
           expect(result, checks.join(",")).toEqual({ revision: ++revision });
         }
 
         // The board must show fifteen matches, and the pot must be 100.
         expect((await owner.doc(board).get()).get("matches")).toHaveLength(15);
         expect(
-          (await owner.doc(root + "events/winter-cup/views/prizes").get()).get(
+          (await owner.doc(root + eventPath(tid) + "/views/prizes").get()).get(
             "pot",
           ),
         ).toBe(100);
         if (worker) {
           // Rehearse an abandoned event with one genuine played qualifier.
           // The qualifier winner misses Friday and the other player takes credit.
-          const season = owner.doc(root + "internal/season");
+          // Only the worker may read a tournament's private state.
+          let current = tid;
+          const season = {
+            get: () => machine.doc(root + tournamentPath(current)).get(),
+          };
           const send = async (action: import("../src/domain/desk").Action) => {
+            const created = action.kind === "create";
+            const id = randomUUID();
             const result = await submit(db, "owner", {
-              id: randomUUID(),
-              week: "2027-02-08",
-              revision,
+              id,
+              week: created ? "" : "2027-02-08",
+              revision: created ? 0 : revision,
+              ...(created ? {} : { tournament: current }),
               action,
             });
+            processed++;
             expect(
               result,
               action.kind + " " + checks.filter(Boolean).join(","),
-            ).toEqual({ revision: ++revision });
+            ).toEqual({ revision: created ? 1 : ++revision });
+            if (created) {
+              revision = 1;
+              current = tournamentId(action.monday, id);
+            }
           };
 
           // Pay for seat 1, then play the qualifier.
@@ -291,17 +320,22 @@ it.each([false, true])(
             (await owner.doc(root + "club/topTen").get()).get("players"),
           ).toEqual([]);
 
-          // A new week starts with one credit carried over.
-          await send({ kind: "start", monday: "2027-02-22" });
+          // A new tournament starts with one credit carried over.
+          await send({
+            kind: "create",
+            name: "Second Cup",
+            monday: "2027-02-22",
+            allowOverlap: false,
+          });
           expect((await season.get()).get("credits")).toHaveLength(1);
           expect(
-            (await owner.doc(root + "history/2027-02-08").get()).get("phase"),
+            (await machine.doc(root + historyPath(tid)).get()).get("phase"),
           ).toBe("Abandoned");
         }
 
         // Empty messages acknowledge successful independent readbacks.
         await vi.waitFor(
-          () => expect(checks).toEqual(Array(revision).fill("")),
+          () => expect(checks).toEqual(Array(processed).fill("")),
           {
             timeout: 5000,
           },

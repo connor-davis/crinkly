@@ -1,19 +1,20 @@
 // Checks that competing organiser decisions (cash, incidents and refunds) settle only once, and survive a new week.
-import { memberPath } from "../src/app/paths";
+import {
+  memberPath,
+  tournamentPath,
+  eventPath,
+  historyPath,
+} from "../src/app/paths";
+import { tournamentId } from "../src/domain/tournaments";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
 import { doc, runTransaction, type Firestore } from "firebase/firestore";
 import { expect, it, vi } from "vitest";
 import * as data from "../src/app/data";
-import type { Action } from "../src/domain/desk";
+import { clubActions, type Action } from "../src/domain/desk";
 import { checkPublication, supervise } from "../src/processor/organiser";
-import {
-  base,
-  digest,
-  RejectedRequest,
-  submit,
-} from "../src/processor/requests";
+import { digest, RejectedRequest, submit } from "../src/processor/requests";
 
 it("settles competing cash, incident and refund decisions once across two organiser queues and rollover", async () => {
   expect(process.env.FIRESTORE_EMULATOR_HOST).toBe("127.0.0.1:18588");
@@ -52,7 +53,7 @@ it("settles competing cash, incident and refund decisions once across two organi
     runTransaction(evidence, (tx) => tx.get(doc(evidence, path)));
 
   // Helper: read the season, and the receipt registry for a reference.
-  const season = () => read("internal/season");
+  const season = () => read(tournamentPath(tid));
   const registry = async (reference: string) =>
     read("advanceReceipts/" + (await digest(reference)));
 
@@ -64,29 +65,43 @@ it("settles competing cash, incident and refund decisions once across two organi
   let week = "",
     revision = 0;
 
-  // Helper: build a command with a new id, for the current week and revision.
-  const command = (action: Action) => ({
-    id: randomUUID(),
-    week,
-    revision,
-    action,
-  });
+  // The tournaments this run creates, the current one, and the club revision.
+  const tids: string[] = [];
+  let tid = "",
+    base = "",
+    clubRevision = 0;
+
+  // Helper: build a command with a new id. A club-wide action names no tournament.
+  const command = (action: Action) =>
+    (clubActions as readonly string[]).includes(action.kind)
+      ? { id: randomUUID(), week: "", revision: 0, action }
+      : { id: randomUUID(), week, revision, tournament: tid, action };
 
   // Helper: send one action as a user, and check the server accepted it.
   async function act(action: Action, actor = lead) {
     const cmd = command(action);
+    const created = action.kind === "create";
+    const club = action.kind === "role";
     expect(await submit(actor.db, actor.uid, cmd)).toEqual({
-      revision: ++revision,
+      revision: created ? 1 : club ? ++clubRevision : ++revision,
     });
-    if (action.kind === "start") week = action.monday;
+    if (created) {
+      revision = 1;
+      week = action.monday;
+      tid = tournamentId(action.monday, cmd.id);
+      base = eventPath(tid);
+      tids.push(tid);
+    }
     return cmd;
   }
 
   // Helper: start a week and get it ready to play.
   async function open(monday: string) {
     await act({
-      kind: "start",
+      kind: "create",
+      name: "Cup " + monday,
       monday,
+      allowOverlap: false,
     });
     for (const kind of ["fill", "draw", "release", "confirmSamples"] as const)
       await act({ kind });
@@ -260,7 +275,12 @@ it("settles competing cash, incident and refund decisions once across two organi
       submit(
         deputy.db,
         deputy.uid,
-        command({ kind: "start", monday: "2027-02-22" }),
+        command({
+          kind: "create",
+          name: "Next Cup",
+          monday: "2027-02-22",
+          allowOverlap: false,
+        }),
       ),
     ).rejects.toBeInstanceOf(RejectedRequest);
 
@@ -281,7 +301,7 @@ it("settles competing cash, incident and refund decisions once across two organi
 
     // The recorded reference and the old history must not change.
     expect((await registry(reference)).data()).toEqual(original);
-    expect((await read("history/2027-02-08")).data()).toEqual(cancelled.data());
+    expect((await read(historyPath(tids[0]))).data()).toEqual(cancelled.data());
     expect((await season()).get("pot")).toBe(0);
 
     // No warnings appeared during the whole run.

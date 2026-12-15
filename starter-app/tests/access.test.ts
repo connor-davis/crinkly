@@ -13,6 +13,9 @@ import {
 import {
   collection,
   doc,
+  limit,
+  query,
+  where,
   getDoc,
   getDocs,
   setDoc,
@@ -23,7 +26,7 @@ import {
 } from "firebase/firestore";
 import { it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { eventId } from "../src/app/demo";
+import { demoTournament } from "../src/app/demo";
 
 it("keeps indexes for the queue, audit, officials and completed history", () => {
   const config = JSON.parse(readFileSync("firestore.indexes.json", "utf8"));
@@ -32,6 +35,9 @@ it("keeps indexes for the queue, audit, officials and completed history", () => 
     ["audit", "revision", "DESCENDING"],
     ["members", "role", "ASCENDING"],
     ["history", "phase", "ASCENDING"],
+    ["history", "monday", "DESCENDING"],
+    ["tournaments", "phase", "ASCENDING"],
+    ["publicCompetitions", "published", "ASCENDING"],
   ]) {
     expect(config.fieldOverrides).toContainEqual({
       collectionGroup,
@@ -49,6 +55,7 @@ it("keeps indexes for the queue, audit, officials and completed history", () => 
     "duties",
     "handbooks",
     "history",
+    "tournaments",
     "views",
     "members",
     "club",
@@ -89,7 +96,7 @@ it("limits public reads, isolates duties and prevents official client writes", a
     // Unknown paths are closed to everyone, the organiser included.
     for (const path of [
       "unknown/check",
-      "events/winter-cup/unrecognised/record",
+      "events/" + demoTournament + "/unrecognised/record",
     ]) {
       await env.withSecurityRulesDisabled(async (ctx) => {
         await ctx.firestore().doc(path).set({ private: "fixture" });
@@ -180,8 +187,8 @@ it("limits public reads, isolates duties and prevents official client writes", a
     await assertFails(deleteDoc(doc(player, path)));
 
     // Paths for the public board and this event's private pages.
-    const board = "publicCompetitions/" + eventId;
-    const base = "events/" + eventId;
+    const board = "publicCompetitions/" + demoTournament;
+    const base = "events/" + demoTournament;
 
     // Handbooks: only the organiser and staff (staff edition) can read them. Nobody can write.
     for (const edition of ["staff", "organiser", "ratings"]) {
@@ -223,6 +230,62 @@ it("limits public reads, isolates duties and prevents official client writes", a
     // Visitors can read the public board, but not the list of all competitions.
     expect((await assertSucceeds(read(guest, board))).exists()).toBe(true);
     await assertFails(getDocs(collection(guest, "publicCompetitions")));
+
+    // Published boards may be listed, fifty at a time at most. Nothing private is in them.
+    const boards = (client: typeof guest, max: number) =>
+      getDocs(
+        query(
+          collection(client, "publicCompetitions"),
+          where("published", "==", true),
+          limit(max),
+        ),
+      );
+    for (const client of [guest, player, staff, organiser]) {
+      await assertSucceeds(boards(client, 50));
+      await assertFails(boards(client, 51));
+    }
+    await assertFails(
+      getDocs(query(collection(guest, "publicCompetitions"), limit(50))),
+    );
+
+    // Private tournament states and the archive cannot be read, listed or written by clients.
+    // These records are removed again at the end, so later suites do not find a broken tournament.
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await ctx
+        .firestore()
+        .doc("tournaments/" + demoTournament)
+        .set({
+          phase: "Playing",
+          revision: 1,
+        });
+      await ctx
+        .firestore()
+        .doc("history/" + demoTournament)
+        .set({
+          phase: "Complete",
+          monday: "2027-02-08",
+        });
+    });
+    for (const client of [guest, player, staff]) {
+      for (const path of ["tournaments", "history"]) {
+        await assertFails(getDoc(doc(client, path + "/" + demoTournament)));
+        await assertFails(getDocs(collection(client, path)));
+        await assertFails(
+          setDoc(doc(client, path + "/" + demoTournament), {
+            phase: "Complete",
+          }),
+        );
+      }
+    }
+    await assertFails(getDoc(doc(guest, "club/control")));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      for (const path of ["tournaments", "history"])
+        await ctx
+          .firestore()
+          .doc(path + "/" + demoTournament)
+          .delete();
+    });
+
     await assertFails(read(guest, base + "/views/staff"));
 
     // Players can read only their own entry.

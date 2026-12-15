@@ -23,8 +23,10 @@ it("runs the entire rehearsal with independent cash, frame and approval checks",
   ).toThrow();
   // Start the tournament on a Monday.
   act({
-    kind: "start",
+    kind: "create",
+    name: "Test Cup",
     monday: "2027-02-08",
+    allowOverlap: false,
   });
 
   // A player joins with two slots and can play on Friday.
@@ -110,10 +112,24 @@ it("runs the entire rehearsal with independent cash, frame and approval checks",
   expect(s.pot).toBe(1600);
   expect(s.phase).toBe("Reconciliation");
 
-  // Finish, then starting again must be refused.
+  // Finish. The next week can then be created at once, with no rest week.
   act({ kind: "finish" });
   expect(s.phase).toBe("Complete");
-  expect(() => act({ kind: "start", monday: "2027-02-15" })).toThrow();
+  const next = apply(
+    blank(),
+    "organiser",
+    "organiser",
+    {
+      kind: "create",
+      name: "Next Cup",
+      monday: "2027-02-15",
+      allowOverlap: false,
+    },
+    undefined,
+    undefined,
+    [s],
+  );
+  expect(next.phase).toBe("Registration");
 });
 
 // Calendar helper used by the second test.
@@ -139,13 +155,19 @@ it("enforces server windows, prior overflow and reoffers only to the earliest co
       },
     ],
   };
-  const start = { kind: "start" as const, monday: c.monday };
+  const start = {
+    kind: "create" as const,
+    name: "Test Cup",
+    monday: c.monday,
+    allowOverlap: false,
+  };
+  // Creating the tournament, with the finished one as the latest in history.
+  const create = (at: number) =>
+    apply(blank(), "o", "organiser", start, at, undefined, [previous]);
 
-  // Starting too early fails. Starting in the priority window works.
-  expect(() =>
-    apply(previous, "o", "organiser", start, c.priorityOpen + 1),
-  ).toThrow();
-  let s = apply(previous, "o", "organiser", start, c.priorityOpen);
+  // Creating too late fails. Creating in the priority window works.
+  expect(() => create(c.priorityOpen + 1)).toThrow();
+  let s = create(c.priorityOpen);
 
   // Helper: a player joins with the given slots at the given time.
   const join = (id: string, slots: number[], at: number) =>

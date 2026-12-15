@@ -16,7 +16,8 @@ import { snapshot } from "../domain/desk";
 import { onSnapshot, collection, query, where } from "./data";
 import { auth, db, hosted, timed, useRecord } from "./firebase";
 import { areas, board } from "./model";
-import { eventId, roles, demoBoard, type Role } from "./demo";
+import { roles, demoBoard, type Role } from "./demo";
+import { eventPath } from "./paths";
 import { membersPath } from "./paths";
 import { session, publicBoard } from "./sessionContext";
 import { WithMatches } from "./MatchWidgets";
@@ -55,7 +56,8 @@ const roleText = {
 
 // The access page. It shows the sign-in screen, the role settings or tools, or a message explaining why access is refused.
 export function Access() {
-  const { cached, matches, phase, monday, paused } = useContext(publicBoard);
+  const { cached, matches, phase, monday, paused, tournament, loaded } =
+    useContext(publicBoard);
 
   const { uid, role, failed, ready, profile, demo, relisten } =
     useContext(session);
@@ -63,12 +65,12 @@ export function Access() {
   const exercise = actual.startsWith("/practice/");
   const path = exercise ? actual.slice("/practice".length) : actual;
 
-  // The path of this event's data in the database.
-  const base = "events/" + eventId;
+  // The path of the featured tournament's data in the database. There is none until one is created.
+  const base = tournament ? eventPath(tournament) : undefined;
 
   // Read the signed-in user's own record for this role.
   const info = useRecord(
-    role
+    role && base
       ? base + (role === "player" ? "/entries/" + uid : "/views/" + role)
       : undefined,
     view,
@@ -132,12 +134,12 @@ export function Access() {
     desk = undefined;
   if (
     !desk &&
-    info &&
+    (info || (loaded && !tournament)) &&
     // A new player has no private entry yet. Keep the unsent form mounted
     // when the listener switches to its cached empty snapshot.
-    (!info.cached ||
+    (!info?.cached ||
       (role === "player" && phase === "Registration" && !!monday)) &&
-    !info.error &&
+    !info?.error &&
     role &&
     role !== "staff"
   ) {
@@ -257,7 +259,7 @@ export function Access() {
         <p role="alert">This page requires a different role.</p>
       ) : failed || info?.error ? (
         <p role="alert">Access unavailable</p>
-      ) : role && info ? (
+      ) : role && (info || (loaded && !tournament)) ? (
         <>
           {demo && exercise && path !== "/" + role && (
             <nav className="areaNav" aria-label="Settings">
@@ -291,7 +293,7 @@ export function Access() {
               matches={matches ?? []}
               desk={desk}
               paused={paused}
-              offline={!!info.cached || !!cached}
+              offline={!!info?.cached || !!cached}
             />
           ) : hosted || !demo ? (
             <p>

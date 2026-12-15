@@ -4,7 +4,7 @@ import { test, expect, type Browser, type Page } from "@playwright/test";
 import { initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import assert from "node:assert/strict";
-import { eventId } from "../src/app/demo";
+import { finishedPhases } from "../src/domain/tournaments";
 import { seedHandbooks } from "../scripts/handbooks";
 import { existsSync } from "node:fs";
 import { choose, fits, googleAccount } from "./interactions";
@@ -56,12 +56,28 @@ async function join(page: Page, email: string) {
   await page.getByText("Skip tour").click();
 }
 
+// The document of the tournament that is still running, so the tests can read its private state.
+async function liveTournament() {
+  const found = await db
+    .collection("tournaments")
+    .where("phase", "not-in", finishedPhases)
+    .get();
+  expect(found.size).toBe(1);
+  return found.docs[0].ref;
+}
+
+// Types a name into the create form, then creates the tournament on the default Monday.
+async function createTournament(page: Page, name: string) {
+  await page.getByLabel("Tournament name").fill(name);
+  await page.getByRole("button", { name: "Create tournament" }).click();
+}
+
 // Runs first-time setup: claim the owner, create the competition and assign staff.
 async function setup(page: Page, browser: Browser) {
   // Checks the database is empty before setup starts.
   const secret = db.doc("internal/setup");
   expect((await db.collection(membersPath).limit(1).get()).empty).toBe(true);
-  expect((await db.doc("internal/season").get()).exists).toBe(false);
+  expect((await db.collection("tournaments").limit(1).get()).empty).toBe(true);
   expect((await db.collection("history").limit(1).get()).empty).toBe(true);
 
   // Only provision installation records. Users, grants and events go through the UI.
@@ -71,10 +87,6 @@ async function setup(page: Page, browser: Browser) {
     ready: false,
     published: true,
     demo: false,
-  });
-  batch.create(db.doc("publicCompetitions/" + eventId), {
-    published: true,
-    matches: [],
   });
   await batch.commit();
   await seedHandbooks(db);
@@ -109,7 +121,9 @@ async function setup(page: Page, browser: Browser) {
     page.getByText("Set up the competition", { exact: true }),
   ).toBeVisible();
   await page.getByText("Skip tour").click();
-  await expect(page.getByText("New tournament", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "New tournament", level: 2 }),
+  ).toBeVisible();
   // Checks the ratings guide opens, but only when the private guide file exists.
   if (existsSync("../project/revised/Crinkly-Ratings.html")) {
     await page.goto("/app/organiser/ratings");
@@ -156,7 +170,7 @@ async function tournament(page: Page, browser: Browser) {
 
   // Clicks through the tournament steps in order, from registration to lock.
   for (const label of [
-    "Open registration",
+    "Create tournament",
     "Fill with sample players",
     "Close entries and prepare draw",
     "Approve and publish draw",
@@ -165,8 +179,10 @@ async function tournament(page: Page, browser: Browser) {
   ]) {
     if (label.includes("sample players"))
       await page.getByRole("button", { name: "Test tools" }).click();
+    if (label === "Create tournament")
+      await page.getByLabel("Tournament name").fill("Journey Cup");
     await page.getByRole("button", { name: label }).click();
-    if (label === "Open registration") {
+    if (label === "Create tournament") {
       await expect(page.getByText(/Saved · Update #\d+/)).toBeVisible();
       await page.getByRole("link", { name: "Review decisions" }).click();
       // A staff member on a phone submits an incident while the organiser is offline.
@@ -211,7 +227,7 @@ async function tournament(page: Page, browser: Browser) {
       ).toBeVisible();
       // Counts the incidents saved in the season record.
       const incidentCount = async () =>
-        (await db.doc("internal/season").get()).get("incidents").length;
+        (await (await liveTournament()).get()).get("incidents").length;
       expect(await incidentCount()).toBe(1);
       await page.getByLabel("Resolution").fill("Checked by duty official");
       await page.context().setOffline(true);
@@ -687,7 +703,7 @@ async function tournament(page: Page, browser: Browser) {
   }
 
   // Archives the tournament, then checks the next one starts with no retained fees.
-  await button("Archive and start next tournament").click();
+  await createTournament(page, "Second Cup");
   await expect(button("Close entries and prepare draw")).toBeVisible();
   await expect(page.getByText("Retained fees · R0")).toBeVisible();
   await page
@@ -709,11 +725,8 @@ async function exchange(page: Page, browser: Browser) {
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
 
-  // Opens registration if it is not open yet, then waits for the draw button.
-  const open = button("Open registration");
+  // The second tournament was created at the end of the first run, so registration is open.
   const draw = button("Close entries and prepare draw");
-  await expect(open.or(draw)).toBeVisible();
-  if (await open.isVisible()) await open.click();
   await expect(draw).toBeVisible();
 
   // The players in the swap, and a cash window for the organiser's payments desk.
@@ -848,7 +861,7 @@ async function exchange(page: Page, browser: Browser) {
     // hide that the other stopped during a simultaneous publication.
     const paused = (tab: Page) =>
       tab.getByRole("button", { name: /Reconnect queue|Check saved records/ });
-    const season = db.doc("internal/season");
+    const season = await liveTournament();
     const before = await season.get();
     expect(before.get("pot")).toBe(100);
     await expect(paused(page)).toHaveCount(0);

@@ -4,11 +4,14 @@ export function ownerRules(source: string) {
   // Patterns to find in the source rules.
   const signedIn = /function signedIn\(\) \{[^}]*\}/;
   const publicRead = "allow get: if resource.data.published == true;";
+  const publicList =
+    "allow list: if resource.data.published == true && request.query.limit <= 50;";
 
   // Stops if the source rules do not look like the expected ones.
   if (
     !signedIn.test(source) ||
     !source.includes(publicRead) ||
+    !source.includes(publicList) ||
     !source.includes("match /databases/{database}/documents {")
   )
     throw Error("Check trial rules against the current access model.");
@@ -24,6 +27,10 @@ export function ownerRules(source: string) {
     .replace(
       publicRead,
       "allow get: if (event == 'installation' || signedIn()) && resource.data.published == true;",
+    )
+    .replace(
+      publicList,
+      "allow list: if signedIn() && resource.data.published == true && request.query.limit <= 50;",
     )
     .replaceAll("/documents/", "/documents/trials/owner/")
     .replace(

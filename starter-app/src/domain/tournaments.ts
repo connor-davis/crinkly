@@ -32,3 +32,19 @@ export function blocker<T extends Slot>(next: Slot, others: T[]) {
       !(next.allowOverlap && other.allowOverlap),
   );
 }
+
+// The phases after which a tournament takes no more part in the calendar.
+export const finishedPhases = ["Complete", "Abandoned", "Cancelled"];
+
+// True when a tournament has finished, was abandoned or was cancelled.
+export const finished = (phase: string) => finishedPhases.includes(phase);
+
+// Makes a tournament id from its Monday and the request id: "2027-02-08-1a2b3c".
+// The same request always gives the same id, so a retried request cannot make a second tournament.
+export function tournamentId(monday: string, key: string) {
+  const hex = (key.replace(/[^0-9a-f]/g, "") + "000000").slice(0, 6);
+  return monday + "-" + hex;
+}
+
+// The pattern every tournament id must follow.
+export const tournamentIdPattern = /^\d{4}-\d\d-\d\d-[0-9a-f]{6}$/;

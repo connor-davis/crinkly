@@ -20,6 +20,7 @@ import {
   confirmationDeadline,
 } from "./calendar";
 import { allocate, type Entry } from "./draw";
+import { blocker, finished, tournamentId } from "./tournaments";
 
 import { DecisionError, requireState } from "./validation";
 export { DecisionError, requireState } from "./validation";
@@ -47,6 +48,12 @@ type Side = "a" | "b";
 export type State = Desk &
   Records & {
     formatVersion?: 2;
+    // The tournament id, its name, and whether other tournaments may share its dates.
+    id: string;
+    name: string;
+    allowOverlap: boolean;
+    // The finished tournament this one took its priority places and credits from.
+    carriedFrom?: string;
     entries: (Entry & { name: string; sample: boolean })[];
     prior?: string[];
     reserves?: string[];
@@ -67,6 +74,9 @@ export type State = Desk &
 export function blank(): State {
   return {
     formatVersion: 2,
+    id: "",
+    name: "",
+    allowOverlap: false,
     revision: 0,
     monday: "",
     phase: "Setup",
@@ -156,6 +166,7 @@ export function apply(
   key = "local-" + (state.revision + 1),
   archives: State[] = [],
   submittedAt = at,
+  others: State[] = [],
 ) {
   // Work on a copy, so a refused action leaves the original untouched.
   let s = structuredClone(state);
@@ -177,28 +188,26 @@ export function apply(
     return s;
   }
 
-  // Changing a role: only another organiser can do it. A registered player must finish first.
+  // Changing a role: only another organiser can do it. A player who is entered in
+  // any tournament that has not finished must finish first.
   if (a.kind === "role") {
     requireState(
       admin && uid !== a.target,
       "Only another organiser may change a role.",
     );
     requireState(
-      !s.entries.some((e) => e.player === a.target) ||
-        ["Complete", "Abandoned", "Cancelled"].includes(s.phase),
+      !others.some(
+        (t) =>
+          !finished(t.phase) && t.entries.some((e) => e.player === a.target),
+      ),
       "A registered player must finish the tournament first.",
     );
     return s;
   }
 
-  // Starting a new week. The last week must be finished and settled first.
-  if (a.kind === "start") {
-    requireState(
-      admin &&
-        ["Setup", "Complete", "Abandoned", "Cancelled"].includes(s.phase) &&
-        !unsettledPayments(s) &&
-        !s.incidents?.some((i) => !i.decision),
-    );
+  // Creating a tournament. The new one starts in registration.
+  if (a.kind === "create") {
+    requireState(admin, "Only organisers can create a tournament.");
 
     // The start date must be a Monday.
     requireState(
@@ -207,23 +216,43 @@ export function apply(
     );
     const c = calendar(a.monday);
 
-    // Keep a full rest week between competitions.
-    requireState(
-      !s.monday || c.start >= calendar(s.monday).nextEarliest,
-      "Keep a full rest week.",
-    );
-
     // The new week must start before its registration window opens.
     requireState(
       at === undefined || at <= c.priorityOpen,
       "Choose a week with a full registration window.",
     );
+
+    // Refuse dates that clash with a tournament that has not finished,
+    // unless both organisers agreed to share.
+    const clash = blocker(
+      { monday: a.monday, allowOverlap: a.allowOverlap },
+      others.filter((t) => !finished(t.phase)),
+    );
+    requireState(!clash, "Those dates clash with " + clash?.name + ".");
+
+    // Priority places and entry credits come from the most recently finished tournament.
+    const last = [...archives].sort((x, y) =>
+      y.monday.localeCompare(x.monday),
+    )[0];
+    requireState(
+      !last ||
+        (!unsettledPayments(last) && !last.incidents?.some((i) => !i.decision)),
+      "Settle the last tournament first.",
+    );
+    // Only one tournament takes them. If a tournament that is still running already
+    // took them, this one starts without, so a R100 credit can never be used twice.
+    const carry =
+      last && !others.some((t) => t.carriedFrom === last.id) ? last : undefined;
     return {
       ...blank(),
+      id: tournamentId(a.monday, key),
+      name: a.name,
+      allowOverlap: a.allowOverlap,
       monday: a.monday,
       phase: "Registration" as const,
-      prior: followingPriority(s),
-      ...(s.credits?.length ? { credits: s.credits } : {}),
+      prior: carry ? followingPriority(carry) : [],
+      ...(carry ? { carriedFrom: carry.id } : {}),
+      ...(carry?.credits?.length ? { credits: carry.credits } : {}),
     };
   }
 

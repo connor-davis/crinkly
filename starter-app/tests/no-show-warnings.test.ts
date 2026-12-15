@@ -39,6 +39,7 @@ function scenario(index: number, aSeat: number, bSeat: number): State {
   // The playing tournament that is returned.
   return {
     ...blank(),
+    id: "2027-02-08-abc123",
     phase: "Playing",
     monday: "2027-02-08",
     current: index,
@@ -72,6 +73,7 @@ describe("confirmed no-show warnings", () => {
     const warnings = confirmedNoShows(before, after, approve);
     expect(warnings).toEqual([
       {
+        tournament: before.id,
         week: before.monday,
         fixture: "Q8",
         side: "b",
@@ -82,7 +84,7 @@ describe("confirmed no-show warnings", () => {
     ]);
 
     // The key combines the week, the fixture and the side.
-    expect(warningKey(warnings[0])).toBe("2027-02-08_Q8_b");
+    expect(warningKey(warnings[0])).toBe("2027-02-08-abc123_Q8_b");
 
     // Once approved, the warning is not made again.
     expect(confirmedNoShows(after, after, approve)).toEqual([]);
@@ -201,6 +203,7 @@ describe("confirmed no-show warnings", () => {
     const before = scenario(0, 0, 1);
     // A warning as it would be stored, with an operation id.
     const warning = noShowWarning.parse({
+      tournament: "2026-12-07-abc123",
       week: "2026-12-07",
       fixture: "Q1",
       side: "b",

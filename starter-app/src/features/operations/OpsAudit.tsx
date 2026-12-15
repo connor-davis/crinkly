@@ -1,6 +1,6 @@
 // The audit screen: the latest committed decisions for this competition.
 
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { ClipboardCheck } from "lucide-react";
 import {
   collection,
@@ -11,7 +11,7 @@ import {
   Timestamp,
 } from "../../app/data";
 import { db } from "../../app/firebase";
-import { eventId } from "../../app/demo";
+import { publicBoard } from "../../app/sessionContext";
 import { ScrollArea } from "../../components/ui/scroll-area";
 import type { Desk } from "../../domain/desk";
 import { Panel, Rows } from "./OpsShared";
@@ -23,10 +23,16 @@ export function Audit({ d }: { d: Desk }) {
       { id: string; description: string; actor: string; time: string }[]
     >();
   const [fail, error] = useState(false);
+  const { tournament } = useContext(publicBoard);
 
   useEffect(() => {
+    // Without a tournament there is nothing to list.
+    if (!tournament || !d.monday) {
+      set([]);
+      return;
+    }
     const stream = query(
-      collection(db, "events", eventId, "weeks", d.monday || "setup", "audit"),
+      collection(db, "events", tournament, "weeks", d.monday, "audit"),
       orderBy("revision", "desc"),
       limit(50),
     );
@@ -57,7 +63,7 @@ export function Audit({ d }: { d: Desk }) {
         error(true);
       },
     );
-  }, [d.monday]);
+  }, [d.monday, tournament]);
 
   return (
     <>

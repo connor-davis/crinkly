@@ -15,11 +15,12 @@ import { handbookPath, membersPath } from "../src/app/paths";
 export const projectId = "crinkly-pool-competition";
 export const accountId = "crinkly-production-backup";
 
-// The path of the winter cup event in the database.
-const event = "events/winter-cup";
+// The collections kept for each tournament, under events/{id}.
+const eventCollections = ["applications", "entries", "views", "duties"];
 
 // Every top-level collection that the snapshot reads.
 const collections = [
+  "tournaments",
   "publicCompetitions",
   "registrationWindows",
   "requests",
@@ -31,11 +32,19 @@ const collections = [
   "noShowWarnings",
   "handbooks",
   "club",
-  ...["applications", "entries", "views", "duties"].map((s) => event + "/" + s),
+  "clubAudit",
 ];
 
-// Builds the path of the audit records for one week.
-const audit = (week: string) => event + "/weeks/" + week + "/audit";
+// Builds the path of one collection kept for a tournament.
+const eventCollection = (tid: string, name: string) =>
+  "events/" + tid + "/" + name;
+
+// Builds the path of the audit records for one week of one tournament.
+const audit = (tid: string, week: string) =>
+  "events/" + tid + "/weeks/" + week + "/audit";
+
+// True for the paths that depend on a tournament id. They are read after the tournaments are known.
+const perTournament = (path: string) => path.startsWith("events/");
 
 // The shape of one Firestore document, as the REST API returns it.
 type DocumentData = {
@@ -72,11 +81,14 @@ const pathOf = (doc: DocumentData, project: string) => {
   return doc.name.slice(root(project).length + 1);
 };
 
-// Reads the week name from a document and checks it looks right.
-const weekOf = (d: DocumentData) => {
+// Reads the tournament and week from an operation. A club-wide operation has neither.
+const auditOf = (d: DocumentData) => {
+  const tid = d.fields?.tournament?.stringValue;
   const week = d.fields?.week?.stringValue;
-  assert(week && /^(setup|\d{4}-\d\d-\d\d)$/.test(week));
-  return week;
+  if (!tid) return undefined;
+  assert(/^\d{4}-\d\d-\d\d-[0-9a-f]{6}$/.test(tid));
+  assert(week && /^\d{4}-\d\d-\d\d$/.test(week));
+  return audit(tid, week);
 };
 
 // Checks a snapshot is complete and consistent before it is used.
@@ -87,7 +99,7 @@ export function validate(data: Snapshot) {
   // Starts empty counts and an empty set of seen paths.
   const paths = new Set<string>();
   const counts: Record<string, number> = Object.fromEntries(
-    [...collections, "internal", audit("setup")].map((p) => [p, 0]),
+    [...collections, "internal"].map((p) => [p, 0]),
   );
   const expected = new Set<string>();
   let organiser = false;
@@ -103,29 +115,34 @@ export function validate(data: Snapshot) {
     assert(
       id &&
         (collections.includes(parent) ||
-          p === "internal/season" ||
-          /^events\/winter-cup\/weeks\/(setup|\d{4}-\d\d-\d\d)\/audit$/.test(
+          new RegExp(
+            "^events/\\d{4}-\\d\\d-\\d\\d-[0-9a-f]{6}/(" +
+              eventCollections.join("|") +
+              ")$",
+          ).test(parent) ||
+          /^events\/[\d-]+-[0-9a-f]{6}\/weeks\/\d{4}-\d\d-\d\d\/audit$/.test(
             parent,
           )),
     );
     counts[parent] = (counts[parent] ?? 0) + 1;
-    if (parent === "operations") expected.add(audit(weekOf(d)) + "/" + id);
+    if (parent === "operations") {
+      const path = auditOf(d);
+      expected.add((path ?? "clubAudit") + "/" + id);
+    }
     if (parent === membersPath && d.fields?.role?.stringValue === "organiser")
       organiser = true;
   }
 
-  // Checks the required records exist: an organiser, the two public boards and both handbooks.
-  assert(
-    organiser &&
-      paths.has("publicCompetitions/installation") &&
-      paths.has("publicCompetitions/winter-cup"),
-  );
+  // Checks the required records exist: an organiser, the installation record and both handbooks.
+  assert(organiser && paths.has("publicCompetitions/installation"));
   for (const role of ["staff", "organiser"])
     assert(paths.has(handbookPath(role)));
 
   // Every expected audit record must be present, and every audit record must be expected.
   for (const p of expected) assert(paths.has(p));
-  for (const p of paths) if (p.includes("/audit/")) assert(expected.has(p));
+  for (const p of paths)
+    if (p.includes("/audit/") || p.startsWith("clubAudit/"))
+      assert(expected.has(p));
 
   // Earlier v1 exports predate personal statements. Accept the missing
   // count only when the archive contains no such documents.
@@ -162,18 +179,12 @@ export async function snapshot(
     counts: {},
   };
 
-  // Weeks to read audit records for. Starts with the setup week.
-  const weeks = new Set(["setup"]);
+  // The tournaments to read records for, and the audit folders their operations name.
+  const tournaments = new Set<string>();
+  const audits = new Set<string>();
 
-  // Reads the season record, which may be missing.
-  const season = base + "/internal/season";
-  const [state] = await request(base + ":batchGet", {
-    documents: [season],
-    readTime,
-  });
-  assert(state && (state.missing === season || state.found?.name === season));
-  if (state.found) data.documents.push(state.found);
-  data.counts.internal = data.documents.length;
+  // No setup or processor records are kept in a snapshot.
+  data.counts.internal = 0;
 
   // Stops the snapshot from running too many queries.
   let budget = 10000;
@@ -217,7 +228,14 @@ export async function snapshot(
       // Adds each document to the snapshot, and records any new week it finds.
       for (const d of docs) {
         assert(pathOf(d, project).startsWith(path + "/"));
-        if (path === "operations") weeks.add(weekOf(d));
+        if (path === "operations") {
+          const folder = auditOf(d);
+          if (folder) audits.add(folder);
+        }
+        if (["tournaments", "history", "publicCompetitions"].includes(path)) {
+          const tid = pathOf(d, project).split("/")[1];
+          if (tid !== "installation") tournaments.add(tid);
+        }
         data.documents.push(d);
       }
       data.counts[path] += docs.length;
@@ -231,9 +249,15 @@ export async function snapshot(
     }
   }
 
-  // Reads every top-level collection, then the audit records for each week.
+  // Reads every top-level collection, then the records of each tournament, then its audit folders.
   for (const path of collections) await page(path);
-  for (const week of weeks) await page(audit(week));
+  for (const tid of [...tournaments].sort())
+    for (const name of eventCollections) await page(eventCollection(tid, name));
+  for (const folder of [...audits].sort()) await page(folder);
+
+  // A collection with no documents has no count, unless it is always read.
+  for (const path of Object.keys(data.counts))
+    if (perTournament(path) && !data.counts[path]) delete data.counts[path];
 
   // Checks the finished snapshot before returning it.
   validate(data);

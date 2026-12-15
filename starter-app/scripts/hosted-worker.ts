@@ -82,9 +82,7 @@ async function main() {
   const db = getFirestore(app);
   const grant = doc(db, "internal/processor");
   const check = (snap: { get: (field: string) => unknown }) =>
-    snap.get("uid") === uid &&
-    snap.get("enabled") === true &&
-    snap.get("event") === "winter-cup";
+    snap.get("uid") === uid && snap.get("enabled") === true;
   if (!check(await getDocFromServer(grant))) throw Error();
 
   // Tracks whether the queue is paused, and holds the stop and detach functions.

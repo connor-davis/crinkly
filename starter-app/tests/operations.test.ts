@@ -27,8 +27,18 @@ const op = (
   role: Role = "organiser",
   at?: number,
 ) => {
-  const next = apply(s, id, role, action.parse(a), at);
-  next.revision = s.revision + 1;
+  // A new tournament starts from nothing. The state given is the latest finished one.
+  const created = a.kind === "create";
+  const next = apply(
+    created ? blank() : s,
+    id,
+    role,
+    action.parse(a),
+    at,
+    undefined,
+    created && s.monday ? [s] : [],
+  );
+  next.revision = created ? 1 : s.revision + 1;
   verify(next);
   return next;
 };
@@ -36,8 +46,10 @@ const op = (
 // Helper: a week with eighteen players joined, drawn and released, ready to confirm.
 function offers() {
   let s = op(blank(), {
-    kind: "start",
+    kind: "create",
+    name: "Test Cup",
     monday: c.monday,
+    allowOverlap: false,
   });
   for (let i = 0; i < 18; i++)
     s = op(
@@ -323,7 +335,12 @@ it("carries private ratings across weeks by account, including after a name chan
   expect(closing.ratings.get(player)).toBeGreaterThan(1500);
 
   // Next week: everyone rejoins, and one player has a new display name.
-  let current = op(previous, { kind: "start", monday: "2027-02-22" });
+  let current = op(previous, {
+    kind: "create",
+    name: "Next Cup",
+    monday: "2027-02-22",
+    allowOverlap: false,
+  });
   for (const uid of previous.seats) {
     current = op(
       current,
@@ -455,7 +472,12 @@ it("gives a repeated no-show no automatic priority, fee, rating or opponent hist
       false,
     );
     const previous = s.entries;
-    s = op(s, { kind: "start", monday: next });
+    s = op(s, {
+      kind: "create",
+      name: "Next Cup",
+      monday: next,
+      allowOverlap: false,
+    });
     expect(s.prior).not.toContain(id);
     const claim = {
       kind: "join",
@@ -714,6 +736,7 @@ it("awards one title per completed event, merges renamed champions and shares ra
   // Twelve more copies of the event. The champion is renamed, then given new accounts.
   for (let i = 1; i <= 12; i++) {
     const copy = structuredClone(s);
+    copy.id = s.id + "-" + i;
     copy.monday = new Date(Date.UTC(2027, 1, 8 + 14 * i))
       .toISOString()
       .slice(0, 10);

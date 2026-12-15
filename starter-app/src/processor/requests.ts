@@ -8,20 +8,40 @@ import {
   type DocumentSnapshot,
 } from "../app/data";
 import { z } from "zod";
-import { action } from "../domain/desk";
-import { eventId, roles } from "../app/demo";
+import { action, clubActions } from "../domain/desk";
+import { tournamentIdPattern } from "../domain/tournaments";
+import { roles } from "../app/demo";
 import { memberPath } from "../app/paths";
 
-// The path prefix for all tournament records in the database.
-export const base = "events/" + eventId;
-
 // The exact shape of one request. Extra fields are refused, so nothing sneaks in.
-export const command = z.strictObject({
-  id: z.uuid(),
-  revision: z.int().nonnegative(),
-  week: z.string(),
-  action,
-});
+// A tournament action must name its tournament. A club-wide action must not.
+export const command = z
+  .strictObject({
+    id: z.uuid(),
+    revision: z.int().nonnegative(),
+    week: z.string(),
+    tournament: z.string().regex(tournamentIdPattern).optional(),
+    action,
+  })
+  .refine(
+    (c) =>
+      (clubActions as readonly string[]).includes(c.action.kind) ===
+      (c.tournament === undefined),
+    "Tournament actions need a tournament. Club-wide actions take none.",
+  );
+
+// Rebuilds a command from a saved request document.
+export const savedCommand = (snap: {
+  get: (field: string) => unknown;
+  id?: string;
+}) =>
+  command.parse({
+    id: snap.get("id"),
+    revision: snap.get("revision"),
+    week: snap.get("week"),
+    tournament: snap.get("tournament") ?? undefined,
+    action: snap.get("action"),
+  });
 
 // Makes a SHA-256 fingerprint (hex text) of some text. Used to match a request to its saved receipt.
 export const digest = async (text: string) =>
@@ -91,16 +111,7 @@ export async function submit(db: Firestore, uid: string, payload: unknown) {
     const existing = await tx.get(ref);
     const role = z.enum(roles).parse(member.get("role"));
     if (existing.get("id") === cmd.id) {
-      if (
-        JSON.stringify(
-          command.parse({
-            id: existing.get("id"),
-            action: existing.get("action"),
-            week: existing.get("week"),
-            revision: existing.get("revision"),
-          }),
-        ) !== JSON.stringify(cmd)
-      )
+      if (JSON.stringify(savedCommand(existing)) !== JSON.stringify(cmd))
         throw Error("This request number is in use.");
       return;
     }

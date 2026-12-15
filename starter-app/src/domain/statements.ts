@@ -35,8 +35,11 @@ export const statement = z
   })
   .refine((row) => !!(row.fee || row.award));
 
-// All statements, keyed by the Monday date of the week.
-export const statements = z.record(z.iso.date(), statement);
+// All statements, keyed by tournament id (its Monday date, then six hex digits).
+export const statements = z.record(
+  z.string().regex(/^\d{4}-\d\d-\d\d(-[0-9a-f]{6})?$/),
+  statement,
+);
 
 // The shape of one statement, as a TypeScript type.
 export type Statement = z.infer<typeof statement>;

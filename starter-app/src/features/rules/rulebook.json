@@ -21,18 +21,9 @@
       ]
     ],
     "rows": [
-      [
-        "Qualifiers",
-        "Best of 3 · First to 2"
-      ],
-      [
-        "Quarter-finals and semi-finals",
-        "Best of 5 · First to 3"
-      ],
-      [
-        "Final",
-        "Best of 7 · First to 4"
-      ]
+      ["Qualifiers", "Best of 3 · First to 2"],
+      ["Quarter-finals and semi-finals", "Best of 5 · First to 3"],
+      ["Final", "Best of 7 · First to 4"]
     ]
   },
   {
@@ -53,26 +44,11 @@
       ]
     ],
     "rows": [
-      [
-        "Mon 12:00 – Tue 20:00",
-        "Returning reserve priority"
-      ],
-      [
-        "Wed 12:00 – Thu 20:00",
-        "Public registration"
-      ],
-      [
-        "Fri 12:00",
-        "Approved draw released"
-      ],
-      [
-        "Sun 18:00",
-        "Confirmations and ordinary swaps close"
-      ],
-      [
-        "Sun 20:00",
-        "Final draw locked"
-      ]
+      ["Mon 12:00 – Tue 20:00", "Returning reserve priority"],
+      ["Wed 12:00 – Thu 20:00", "Public registration"],
+      ["Fri 12:00", "Approved draw released"],
+      ["Sun 18:00", "Confirmations and ordinary swaps close"],
+      ["Sun 20:00", "Final draw locked"]
     ]
   },
   {
@@ -116,22 +92,10 @@
       ]
     ],
     "rows": [
-      [
-        "Monday",
-        "Q1 at 17:00 · Q2 at 18:30"
-      ],
-      [
-        "Tuesday",
-        "Q3 at 17:00 · Q4 at 18:30"
-      ],
-      [
-        "Wednesday",
-        "Q5 at 17:00 · Q6 at 18:30"
-      ],
-      [
-        "Thursday",
-        "Q7 at 17:00 · Q8 at 18:30"
-      ]
+      ["Monday", "Q1 at 17:00 · Q2 at 18:30"],
+      ["Tuesday", "Q3 at 17:00 · Q4 at 18:30"],
+      ["Wednesday", "Q5 at 17:00 · Q6 at 18:30"],
+      ["Thursday", "Q7 at 17:00 · Q8 at 18:30"]
     ]
   },
   {
@@ -148,34 +112,13 @@
       ]
     ],
     "rows": [
-      [
-        "17:30 · QF1",
-        "Q1 and Q4 winners"
-      ],
-      [
-        "18:10 · QF2",
-        "Q5 and Q8 winners"
-      ],
-      [
-        "18:50 · QF3",
-        "Q3 and Q2 winners"
-      ],
-      [
-        "19:30 · QF4",
-        "Q7 and Q6 winners"
-      ],
-      [
-        "20:10 · SF1",
-        "QF1 and QF2 winners"
-      ],
-      [
-        "20:55 · SF2",
-        "QF3 and QF4 winners"
-      ],
-      [
-        "21:40 · Final",
-        "SF1 and SF2 winners"
-      ]
+      ["17:30 · QF1", "Q1 and Q4 winners"],
+      ["18:10 · QF2", "Q5 and Q8 winners"],
+      ["18:50 · QF3", "Q3 and Q2 winners"],
+      ["19:30 · QF4", "Q7 and Q6 winners"],
+      ["20:10 · SF1", "QF1 and QF2 winners"],
+      ["20:55 · SF2", "QF3 and QF4 winners"],
+      ["21:40 · Final", "SF1 and SF2 winners"]
     ]
   },
   {
@@ -269,18 +212,9 @@
       ]
     ],
     "rows": [
-      [
-        "17:00 qualifier",
-        "Check in by 17:30"
-      ],
-      [
-        "18:30 qualifier",
-        "Check in by 19:00"
-      ],
-      [
-        "All Friday players",
-        "Check in by 17:00 sharp"
-      ]
+      ["17:00 qualifier", "Check in by 17:30"],
+      ["18:30 qualifier", "Check in by 19:00"],
+      ["All Friday players", "Check in by 17:00 sharp"]
     ]
   }
 ]

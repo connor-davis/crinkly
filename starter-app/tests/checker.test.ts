@@ -4,7 +4,14 @@ import {
   statementPath,
   ratingsPath,
   topTenPath,
+  tournamentPath,
+  boardPath,
+  eventPath,
+  historyPath,
+  controlPath,
 } from "../src/app/paths";
+import { demoTournament } from "../src/app/demo";
+import { tournamentId } from "../src/domain/tournaments";
 import {
   initializeTestEnvironment,
   assertFails,
@@ -20,24 +27,18 @@ import {
   type Firestore,
 } from "firebase/firestore";
 import { randomUUID } from "node:crypto";
-import {
-  submit,
-  base,
-  digest,
-  RejectedRequest,
-} from "../src/processor/requests";
+import { submit, digest, RejectedRequest } from "../src/processor/requests";
 import {
   checkPublication,
   processRequest,
   supervise,
 } from "../src/processor/organiser";
-import { type Action } from "../src/domain/desk";
+import { type Action, clubActions } from "../src/domain/desk";
 
 // OPS-01. Count SDK transaction calls and the actual public payload received
 // by a spectator. Rule reads, protocol overhead and billing are out of scope.
-function fridayTraffic(guest: () => Firestore) {
+function fridayTraffic(guest: () => Firestore, board: string) {
   // The public board document that the spectator watches.
-  const board = "publicCompetitions/winter-cup";
 
   // Spies that count each kind of transaction read and write.
   const reads = vi.spyOn(Transaction.prototype, "get");
@@ -157,15 +158,37 @@ it("processes authenticated requests in the organiser browser and archives the r
   // The current revision and week, and the failures the watchers report.
   let revision = 0,
     week = "";
+
+  // The tournaments this run creates, the current one, and the path of its records.
+  const tids: string[] = [];
+  let tid = "";
+  let base = "";
+
+  // Sends a request. Tournament actions name the current tournament. Club-wide ones name none.
+  const send = (
+    from: Firestore,
+    uid: string,
+    payload: {
+      id: string;
+      revision: number;
+      week: string;
+      action: { kind: string; [field: string]: unknown };
+    },
+  ) =>
+    submit(
+      from,
+      uid,
+      (clubActions as readonly string[]).includes(payload.action.kind)
+        ? payload
+        : { ...payload, tournament: tid },
+    );
   const failures: string[] = [];
   let stop = () => {};
   let stopPeer = () => {};
   let traffic: ReturnType<typeof fridayTraffic> | undefined;
 
   // Save the starting public data, so it can be put back at the end.
-  const seeded = await getDocFromServer(
-    doc(db, "publicCompetitions/winter-cup"),
-  );
+  const seeded = await getDocFromServer(doc(db, boardPath(demoTournament)));
   const previous = await Promise.all(
     ["views/organiser", "entries/demo-player", "views/prizes"].map((path) =>
       getDocFromServer(
@@ -175,7 +198,7 @@ it("processes authenticated requests in the organiser browser and archives the r
             : path.endsWith("staff")
               ? staff
               : db,
-          base + "/" + path,
+          eventPath(demoTournament) + "/" + path,
         ),
       ),
     ),
@@ -183,21 +206,30 @@ it("processes authenticated requests in the organiser browser and archives the r
   try {
     // Helper: send an action, retry once if it is still pending, then check the new revision.
     const act = async (action: Action, other = db, uid = owner) => {
+      const club = (clubActions as readonly string[]).includes(action.kind);
       const payload = {
         id: randomUUID(),
         action,
-        week,
-        revision,
+        week: club ? "" : week,
+        revision: club ? 0 : revision,
       };
-      const initial = await submit(other, uid, payload);
+      const initial = await send(other, uid, payload);
       const result = initial.pending
-        ? await submit(other, uid, payload)
+        ? await send(other, uid, payload)
         : initial;
+
+      // A new tournament starts at revision one, with an id taken from this request.
+      const created = action.kind === "create";
       expect(result, JSON.stringify([action, failures])).toEqual({
-        revision: revision + 1,
+        revision: created ? 1 : revision + 1,
       });
-      revision++;
-      if (action.kind === "start") week = action.monday;
+      revision = created ? 1 : revision + 1;
+      if (created) {
+        week = action.monday;
+        tid = tournamentId(action.monday, payload.id);
+        base = eventPath(tid);
+        tids.push(tid);
+      }
     };
 
     // Players and staff cannot forge a request or read private data.
@@ -213,14 +245,21 @@ it("processes authenticated requests in the organiser browser and archives the r
         pendingAt: serverTimestamp(),
       }),
     );
-    await assertFails(getDocFromServer(doc(staff, "internal/season")));
+    await assertFails(
+      getDocFromServer(doc(staff, tournamentPath("2027-02-08-000000"))),
+    );
     await assertFails(getDocFromServer(doc(player, "requests/demo-staff")));
 
     // Start the organiser's watcher, then open the first week.
     stop = supervise(db, owner, true, (msg) => {
       if (msg) failures.push(msg);
     });
-    await act({ kind: "start", monday: "2027-02-08" });
+    await act({
+      kind: "create",
+      name: "Winter Cup",
+      monday: "2027-02-08",
+      allowOverlap: false,
+    });
 
     // Every staff member shares one desk. Players and the public cannot read it.
     expect(
@@ -230,9 +269,7 @@ it("processes authenticated requests in the organiser browser and archives the r
     ).toBe("Registration");
     await assertFails(getDocFromServer(doc(player, base + "/views/staff")));
     expect(
-      (
-        await getDocFromServer(doc(player, "publicCompetitions/winter-cup"))
-      ).get("duty"),
+      (await getDocFromServer(doc(player, boardPath(tid)))).get("duty"),
     ).toBeUndefined();
 
     // A stale client can submit a value that needs normalising. It must
@@ -243,6 +280,7 @@ it("processes authenticated requests in the organiser browser and archives the r
       role: "staff",
       id: randomUUID(),
       week,
+      tournament: tid,
       revision,
       action: { kind: "incident", reason: "  Needs trimming  " },
       at: serverTimestamp(),
@@ -273,32 +311,30 @@ it("processes authenticated requests in the organiser browser and archives the r
 
     // Wait for the real pending response. A parallel read on this same
     // client can observe the old request slot before the transaction commits.
-    expect(await submit(player, "demo-player", entry)).toEqual({
+    expect(await send(player, "demo-player", entry)).toEqual({
       pending: true,
     });
     const pending = await getDocFromServer(doc(db, "requests/demo-player"));
     expect(pending.get("id")).toBe(entry.id);
     expect(pending.get("pendingAt")).toBeTruthy();
     await expect(
-      submit(player, "demo-player", { ...entry, id: randomUUID() }),
+      send(player, "demo-player", { ...entry, id: randomUUID() }),
     ).rejects.toThrow("awaiting verification");
     stop = supervise(db, owner, true, (msg) => {
       if (msg) failures.push(msg);
     });
 
     // Once the watcher is back, the join is accepted. Repeats are ignored.
-    expect(await submit(player, "demo-player", entry)).toEqual({
+    expect(await send(player, "demo-player", entry)).toEqual({
       revision: ++revision,
     });
-    expect(await submit(player, "demo-player", entry)).toEqual({ revision });
+    expect(await send(player, "demo-player", entry)).toEqual({ revision });
 
     // Fill the field and draw. No fixtures are public yet.
     await act({ kind: "fill" });
     await act({ kind: "draw" });
     expect(
-      (await getDocFromServer(doc(db, "publicCompetitions/winter-cup"))).get(
-        "matches",
-      ),
+      (await getDocFromServer(doc(db, boardPath(tid)))).get("matches"),
     ).toEqual([]);
     await act({ kind: "release" });
 
@@ -324,7 +360,7 @@ it("processes authenticated requests in the organiser browser and archives the r
       ),
     ).toHaveLength(15);
     await expect(
-      submit(db, owner, {
+      send(db, owner, {
         id: randomUUID(),
         revision,
         week,
@@ -335,7 +371,7 @@ it("processes authenticated requests in the organiser browser and archives the r
     // Retrying with spaces around the same reference changes nothing.
     const retryId = randomUUID();
     expect(
-      await submit(db, owner, {
+      await send(db, owner, {
         id: retryId,
         revision,
         week,
@@ -349,7 +385,7 @@ it("processes authenticated requests in the organiser browser and archives the r
       (await getDocFromServer(doc(db, "operations/" + retryId))).exists(),
     ).toBe(false);
     expect(
-      (await getDocFromServer(doc(db, "internal/season"))).get("pot"),
+      (await getDocFromServer(doc(db, tournamentPath(tid)))).get("pot"),
     ).toBe(100);
     await act({ kind: "lock" });
 
@@ -395,6 +431,7 @@ it("processes authenticated requests in the organiser browser and archives the r
         traffic = fridayTraffic(
           () =>
             env.unauthenticatedContext().firestore() as unknown as Firestore,
+          boardPath(tid),
         );
       }
       // Reconnect the spectator at these three matches.
@@ -418,7 +455,7 @@ it("processes authenticated requests in the organiser browser and archives the r
             reason: "Arrived before cutoff on signed sheet",
           } as const;
           await expect(
-            submit(staff, "demo-staff", {
+            send(staff, "demo-staff", {
               action: fix,
               week,
               revision,
@@ -428,7 +465,7 @@ it("processes authenticated requests in the organiser browser and archives the r
           await act(fix);
 
           // The pot stays at 100, and the fix has an audit record with its reason.
-          const fixed = await getDocFromServer(doc(db, "internal/season"));
+          const fixed = await getDocFromServer(doc(db, tournamentPath(tid)));
           expect(fixed.get("pot")).toBe(100);
           const proof = doc(
             db,
@@ -465,7 +502,7 @@ it("processes authenticated requests in the organiser browser and archives the r
 
       // After the first match, break the public board on purpose. The check must catch it.
       if (match === 0) {
-        const state = await getDocFromServer(doc(db, "internal/season"));
+        const state = await getDocFromServer(doc(db, tournamentPath(tid)));
         const id = state.get("lastOperation");
         const receipt = await getDocFromServer(doc(db, "operations/" + id));
 
@@ -476,9 +513,7 @@ it("processes authenticated requests in the organiser browser and archives the r
         stop();
         await env.withSecurityRulesDisabled(async (ctx) => {
           // Break the public board, then check the pause warning and its retry.
-          const publicRef = ctx
-            .firestore()
-            .doc("publicCompetitions/winter-cup");
+          const publicRef = ctx.firestore().doc(boardPath(tid));
           const original = (await publicRef.get()).data()!;
           try {
             await publicRef.update({ matches: [] });
@@ -514,7 +549,7 @@ it("processes authenticated requests in the organiser browser and archives the r
 
         // Nothing in the season changed during the broken spell.
         expect(
-          (await getDocFromServer(doc(db, "internal/season"))).data(),
+          (await getDocFromServer(doc(db, tournamentPath(tid)))).data(),
         ).toEqual(state.data());
       }
     }
@@ -533,7 +568,7 @@ it("processes authenticated requests in the organiser browser and archives the r
 
     // The player's own statement shows the fee as received.
     const myStatement = doc(player, statementPath("demo-player"));
-    const firstFee = (await getDocFromServer(myStatement)).data()![week].fee;
+    const firstFee = (await getDocFromServer(myStatement)).data()![tid].fee;
     expect(firstFee).toMatchObject({
       amount: 100,
       state: "Received",
@@ -547,7 +582,7 @@ it("processes authenticated requests in the organiser browser and archives the r
     );
 
     // Nobody but the processor can write statements.
-    await assertFails(setDoc(myStatement, { [week]: { revision } }));
+    await assertFails(setDoc(myStatement, { [tid]: { revision } }));
 
     // The top-ten table is empty until the event finishes.
     const leaders = doc(player, topTenPath);
@@ -555,7 +590,7 @@ it("processes authenticated requests in the organiser browser and archives the r
 
     // Finish the event. The whole pot is the prize.
     await act({ kind: "finish" });
-    const complete = await getDocFromServer(doc(db, "internal/season"));
+    const complete = await getDocFromServer(doc(db, tournamentPath(tid)));
     expect(complete.get("phase")).toBe("Complete");
     expect(complete.get("pot")).toBe(1600);
 
@@ -593,16 +628,24 @@ it("processes authenticated requests in the organiser browser and archives the r
       ),
     );
 
-    // Starting a new week must not change the old statement or the prize view.
+    // Creating the next tournament must not change the old statement or the old prize view.
     const oldStatement = (await getDocFromServer(myStatement)).data();
-    await act({ kind: "start", monday: "2027-02-22" });
+    await act({
+      kind: "create",
+      name: "Spring Cup",
+      monday: "2027-02-22",
+      allowOverlap: false,
+    });
     expect((await getDocFromServer(myStatement)).data()).toEqual(oldStatement);
     expect((await getDocFromServer(prizeView)).data()).toEqual({
-      monday: "2027-02-22",
-      pot: 0,
+      monday: "2027-02-08",
+      pot: 1600,
     });
     expect(
-      (await getDocFromServer(doc(db, "history/2027-02-08"))).data(),
+      (await getDocFromServer(doc(player, base + "/views/prizes"))).data(),
+    ).toEqual({ monday: "2027-02-22", pot: 0 });
+    expect(
+      (await getDocFromServer(doc(db, historyPath(tids[0])))).data(),
     ).toEqual(complete.data());
 
     // The shared staff desk now follows the new competition.
@@ -638,9 +681,9 @@ it("processes authenticated requests in the organiser browser and archives the r
             revision,
             action: actions[i],
           };
-          const response = await submit(peer.db, peer.id, payload);
+          const response = await send(peer.db, peer.id, payload);
           const settled = response.pending
-            ? await submit(peer.db, peer.id, payload)
+            ? await send(peer.db, peer.id, payload)
             : response;
           expect(
             (await getDocFromServer(doc(db, "operations/" + payload.id))).get(
@@ -681,7 +724,7 @@ it("processes authenticated requests in the organiser browser and archives the r
     await act({ kind: "release" });
 
     // Helper: read the season document from the server.
-    const season = () => getDocFromServer(doc(db, "internal/season"));
+    const season = () => getDocFromServer(doc(db, tournamentPath(tid)));
 
     // The draw is released. Check the seat offered to the player.
     const offered = await season();
@@ -709,9 +752,7 @@ it("processes authenticated requests in the organiser browser and archives the r
     ).toBe(true);
     expect(
       JSON.stringify(
-        (
-          await getDocFromServer(doc(player, "publicCompetitions/winter-cup"))
-        ).data(),
+        (await getDocFromServer(doc(player, boardPath(tid)))).data(),
       ),
     ).not.toContain("Brook");
 
@@ -728,7 +769,7 @@ it("processes authenticated requests in the organiser browser and archives the r
         if (ref.path.startsWith("requests/")) publishing.add(this);
         const snap = await read.call(this, ref);
         if (
-          ref.path === "internal/season" &&
+          ref.path === tournamentPath(tid) &&
           snap.get("confirmed") === 1 &&
           !interrupted
         ) {
@@ -769,7 +810,7 @@ it("processes authenticated requests in the organiser browser and archives the r
     // The swap offer is made. It is only accepted with the current revision.
     const offer = { kind: "swap", seat: right } as const;
     await expect(
-      submit(from.db, from.id, {
+      send(from.db, from.id, {
         id: randomUUID(),
         revision: revision - 1,
         week,
@@ -787,7 +828,7 @@ it("processes authenticated requests in the organiser browser and archives the r
       reason: "Both consents checked",
     } as const;
     await expect(
-      submit(db, owner, { id: randomUUID(), revision, week, action: approve }),
+      send(db, owner, { id: randomUUID(), revision, week, action: approve }),
     ).rejects.toThrow();
 
     // The other player accepts the swap.
@@ -803,7 +844,7 @@ it("processes authenticated requests in the organiser browser and archives the r
       await evidence.delete();
       try {
         await expect(
-          submit(db, owner, {
+          send(db, owner, {
             id: randomUUID(),
             revision,
             week,
@@ -818,7 +859,7 @@ it("processes authenticated requests in the organiser browser and archives the r
 
     // Record the state before each approval that is meant to fail.
     const stable = (await season()).data();
-    const publicRef = doc(db, "publicCompetitions/winter-cup");
+    const publicRef = doc(db, boardPath(tid));
     const priorBoard = (await getDocFromServer(publicRef)).data();
     await env.withSecurityRulesDisabled(async (ctx) => {
       // Each change below breaks one piece of the evidence. The approval must refuse each time.
@@ -842,7 +883,7 @@ it("processes authenticated requests in the organiser browser and archives the r
         await target.update(changes);
         try {
           await expect(
-            submit(db, owner, {
+            send(db, owner, {
               id: randomUUID(),
               revision,
               week,
@@ -865,7 +906,7 @@ it("processes authenticated requests in the organiser browser and archives the r
 
     // Submit the approval as a pending request, ready to be processed.
     const exchange = { id: randomUUID(), revision, week, action: approve };
-    expect(await submit(db, owner, exchange)).toEqual({ pending: true });
+    expect(await send(db, owner, exchange)).toEqual({ pending: true });
 
     // Make the next write in the publication fail on purpose.
     const fail = vi
@@ -930,7 +971,7 @@ it("processes authenticated requests in the organiser browser and archives the r
     });
 
     // Reconnect and process the exchange. It now completes once.
-    expect(await submit(db, owner, exchange)).toEqual({ revision: ++revision });
+    expect(await send(db, owner, exchange)).toEqual({ revision: ++revision });
     expect((await getDocFromServer(auditRef)).get("revision")).toBe(revision);
 
     // Check the seats, payments and audit after the swap.
@@ -947,7 +988,7 @@ it("processes authenticated requests in the organiser browser and archives the r
       ),
     ).toBe("Q" + (Math.floor(right / 2) + 1));
     expect(
-      (await getDocFromServer(doc(db, "history/2027-02-08"))).data(),
+      (await getDocFromServer(doc(db, historyPath(tids[0])))).data(),
     ).toEqual(complete.data());
 
     // The samples are confirmed and the week is locked. Then check the player's desk.
@@ -970,7 +1011,7 @@ it("processes authenticated requests in the organiser browser and archives the r
       reason: "Emergency transport change",
     } as const;
     await expect(
-      submit(from.db, from.id, {
+      send(from.db, from.id, {
         id: randomUUID(),
         revision: seen - 1,
         week,
@@ -978,7 +1019,7 @@ it("processes authenticated requests in the organiser browser and archives the r
       }),
     ).rejects.toThrow("event changed");
     expect(
-      await submit(from.db, from.id, {
+      await send(from.db, from.id, {
         id: randomUUID(),
         revision: seen,
         week,
@@ -1028,7 +1069,7 @@ it("processes authenticated requests in the organiser browser and archives the r
         })),
       );
       const outcomes = await Promise.allSettled(
-        attempts.map(({ actor, cmd }) => submit(actor.db, actor.id, cmd)),
+        attempts.map(({ actor, cmd }) => send(actor.db, actor.id, cmd)),
       );
       const winner = outcomes.findIndex((r) => r.status === "fulfilled");
       expect(winner).toBeGreaterThanOrEqual(0);
@@ -1134,7 +1175,7 @@ it("processes authenticated requests in the organiser browser and archives the r
     const beforeCharge = (await season()).data();
     const reference = "SC-ABSENT";
     await expect(
-      submit(db, owner, {
+      send(db, owner, {
         id: randomUUID(),
         week,
         revision,
@@ -1164,22 +1205,25 @@ it("processes authenticated requests in the organiser browser and archives the r
         "requests",
         "operations",
         "advanceReceipts",
-        base + "/views",
         "statements",
         "history",
-        base + "/weeks/2027-02-08/audit",
-        base + "/weeks/2027-02-22/audit",
+        "tournaments",
+        "clubAudit",
+        ...tids.flatMap((id) => [
+          eventPath(id) + "/views",
+          eventPath(id) + "/entries",
+          eventPath(id) + "/weeks/2027-02-08/audit",
+          eventPath(id) + "/weeks/2027-02-22/audit",
+        ]),
       ]) {
         const docs = await sys.collection(path).get();
         await Promise.all(docs.docs.map((d) => d.ref.delete()));
       }
-      for (const id of ["test-river", "test-lake", "test-hill"]) {
+      for (const id of ["test-river", "test-lake", "test-hill"])
         await sys.doc(memberPath(id)).delete();
-        await sys.doc(base + "/entries/" + id).delete();
-      }
-      await sys.doc("internal/season").delete();
+      for (const id of tids) await sys.doc(boardPath(id)).delete();
+      await sys.doc(controlPath).delete();
       await sys.doc(topTenPath).delete();
-      await sys.doc(base + "/views/prizes").delete();
       await sys.doc(ratingsPath).delete();
 
       // Put back the starting public data.

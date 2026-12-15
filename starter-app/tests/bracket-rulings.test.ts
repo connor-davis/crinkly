@@ -36,9 +36,19 @@ function run(state = blank()) {
     role: Role = "organiser",
     at?: number,
   ) => {
-    const after = apply(s, uid, role, a, at);
+    // A new tournament starts from nothing. The state held is the latest finished one.
+    const created = a.kind === "create";
+    const after = apply(
+      created ? blank() : s,
+      uid,
+      role,
+      a,
+      at,
+      undefined,
+      created && s.monday ? [s] : [],
+    );
     verify(after);
-    s = { ...after, revision: s.revision + 1 };
+    s = { ...after, revision: created ? 1 : s.revision + 1 };
   };
   return {
     get state() {
@@ -51,8 +61,10 @@ function run(state = blank()) {
     // Start a week, join everyone, draw, release, confirm and lock.
     playing(monday: string) {
       act({
-        kind: "start",
+        kind: "create",
+        name: "Test Cup",
         monday,
+        allowOverlap: false,
       });
       for (const [i, name] of people.entries())
         act(
@@ -307,7 +319,14 @@ describe("organiser bracket rulings", () => {
     );
     // The event cannot finish or start a new week until everyone is settled.
     expect(() => event.act({ kind: "finish" })).toThrow();
-    expect(() => event.act({ kind: "start", monday: secondWeek })).toThrow();
+    expect(() =>
+      event.act({
+        kind: "create",
+        name: "Next Cup",
+        monday: secondWeek,
+        allowOverlap: false,
+      }),
+    ).toThrow();
 
     // The attendee takes the credit, and then cannot take a refund instead.
     event.act(

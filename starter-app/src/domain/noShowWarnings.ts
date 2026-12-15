@@ -5,10 +5,13 @@ import type { Role } from "../app/demo";
 import type { State } from "./competition";
 import { requireState } from "./validation";
 
-// A warning id looks like "2026-12-07_Q1_a": the week, the match and the side.
+// A warning id looks like "2026-12-07-1a2b3c_Q1_a": the tournament, the match and the side.
+// The tournament id (not just the week) keeps two tournaments in the same week apart.
 export const warningId = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}_(?:Q[1-8]|QF[1-4]|SF[12]|Final)_[ab]$/);
+  .regex(
+    /^\d{4}-\d{2}-\d{2}-[0-9a-f]{6}_(?:Q[1-8]|QF[1-4]|SF[12]|Final)_[ab]$/,
+  );
 
 // The request an organiser sends to correct a warning. A reason is needed, for the record.
 export const correctWarningAction = z.strictObject({
@@ -30,6 +33,7 @@ export type WarningCorrection = z.infer<typeof correctWarningAction>;
 
 // One stored no-show warning. It keeps the operation that made it and any correction.
 export const noShowWarning = z.strictObject({
+  tournament: z.string().regex(/^\d{4}-\d{2}-\d{2}-[0-9a-f]{6}$/),
   week: z.iso.date(),
   fixture: z.string().regex(/^(?:Q[1-8]|QF[1-4]|SF[12]|Final)$/),
   side: z.enum(["a", "b"]),
@@ -46,10 +50,10 @@ export type NoShowWarning = z.infer<typeof noShowWarning>;
 // A warning without its operation id or correction, used while it is being made.
 type Warning = Omit<NoShowWarning, "operation" | "correctedBy">;
 
-// Makes the unique key for a warning, such as "2026-12-07_Q1_a".
+// Makes the unique key for a warning, such as "2026-12-07-1a2b3c_Q1_a".
 // Only one active warning can exist for the same key.
-export const warningKey = ({ week, fixture, side }: Warning) =>
-  `${week}_${fixture}_${side}`;
+export const warningKey = ({ tournament, fixture, side }: Warning) =>
+  `${tournament}_${fixture}_${side}`;
 
 // Compares the competition before and after an action, and finds new no-shows.
 // It only looks at approved walkovers and vacancies, where a player did not play.
@@ -118,6 +122,7 @@ export function confirmedNoShows(
     );
     return [
       {
+        tournament: before.id,
         week: before.monday,
         fixture: match.id,
         side,

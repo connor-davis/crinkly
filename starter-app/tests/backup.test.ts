@@ -17,6 +17,10 @@ import {
 } from "../scripts/snapshot";
 import { rehearse } from "../scripts/recover-backup";
 
+// The two made-up tournaments in the sample data: one running and one archived.
+const live = "2027-01-11-abcdef";
+const old = "2026-12-07-123456";
+
 it("uses bounded read access and restores a typed encrypted snapshot to an empty emulator", async () => {
   expect(process.env.FIRESTORE_EMULATOR_HOST).toBe("127.0.0.1:18588");
 
@@ -30,15 +34,19 @@ it("uses bounded read access and restores a typed encrypted snapshot to an empty
 
     // Made-up sample data that the backup should hold.
     const fixture: Record<string, unknown> = {
-      "internal/backup": { event: "winter-cup", enabled: true, uid: accountId },
-      "internal/season": { monday: "2027-01-11", revision: 1, pot: 100 },
+      "internal/backup": { enabled: true, uid: accountId },
+      ["tournaments/" + live]: { monday: "2027-01-11", revision: 1, pot: 100 },
+      ["history/" + old]: { monday: "2026-12-07", phase: "Complete" },
       "publicCompetitions/installation": { ready: true, published: true },
-      "publicCompetitions/winter-cup": { published: true, phase: "Playing" },
+      ["publicCompetitions/" + live]: { published: true, phase: "Playing" },
+      ["registrationWindows/" + live]: { open: true },
+      ["events/" + live + "/entries/entrant"]: { summary: "Entered" },
+      ["events/" + live + "/views/organiser"]: { summary: "Organiser" },
       "members/owner": { role: "organiser" },
       "members/staff": { role: "staff" },
       "members/entrant": { role: "player" },
       "statements/entrant": {
-        "2027-01-11": {
+        [live]: {
           revision: 1,
           fee: { reference: "RECEIPT-TEST", amount: 100 },
         },
@@ -51,12 +59,20 @@ it("uses bounded read access and restores a typed encrypted snapshot to an empty
       "club/community": { value: "synthetic invite" },
       "operations/op": {
         week: "2027-01-11",
+        tournament: live,
         at: new Date("2027-01-11T18:00:00.000Z"),
       },
-      "events/winter-cup/weeks/2027-01-11/audit/op": {
+      ["events/" + live + "/weeks/2027-01-11/audit/op"]: {
         actor: "Example",
         revision: 1,
       },
+
+      // A club-wide operation has no tournament, and its audit record sits apart.
+      "operations/club": {
+        week: "",
+        at: new Date("2027-01-11T19:00:00.000Z"),
+      },
+      "clubAudit/club": { actor: "Example", revision: 1 },
       "trials/owner/operations/example": { private: true },
     };
 
@@ -94,8 +110,21 @@ it("uses bounded read access and restores a typed encrypted snapshot to an empty
       expect((await db.collection(members).limit(40).get()).size).toBe(3);
       expect((await db.collection("statements").limit(40).get()).size).toBe(1);
 
+      // Tournament states, archives and per-tournament records are covered too.
+      for (const [path, size] of [
+        ["tournaments", 1],
+        ["history", 1],
+        ["publicCompetitions", 2],
+        ["registrationWindows", 1],
+        ["events/" + live + "/entries", 1],
+        ["events/" + live + "/views", 1],
+        ["events/" + live + "/weeks/2027-01-11/audit", 1],
+        ["clubAudit", 1],
+      ] as const)
+        expect((await db.collection(path).limit(40).get()).size).toBe(size);
+
       // The backup account cannot change anything.
-      await assertFails(db.doc("internal/season").update({ pot: 0 }));
+      await assertFails(db.doc("tournaments/" + live).update({ pot: 0 }));
 
       // Private owner data is out of reach for the backup account.
       await assertFails(

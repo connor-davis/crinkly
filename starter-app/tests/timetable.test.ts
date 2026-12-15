@@ -5,7 +5,12 @@ import {
   warningsPath,
   handbookPath,
   communityPath,
+  tournamentPath,
+  boardPath,
+  eventPath,
+  clubAuditPath,
 } from "../src/app/paths";
+import { tournamentId } from "../src/domain/tournaments";
 import { fork } from "node:child_process";
 import { on, once } from "node:events";
 import { randomUUID } from "node:crypto";
@@ -21,10 +26,10 @@ import {
   type Firestore,
 } from "firebase/firestore";
 import { expect, it } from "vitest";
-import { type Action } from "../src/domain/desk";
+import { type Action, clubActions } from "../src/domain/desk";
 import { calendar } from "../src/domain/calendar";
 import { workerRules, productionProcessorRules } from "../scripts/worker-rules";
-import { base, submit } from "../src/processor/requests";
+import { submit } from "../src/processor/requests";
 
 it("ships the tested worker rules for the production audience only", () => {
   // Read the real rules, then build the production version of them.
@@ -97,6 +102,9 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
 
   // The revision, the running worker and the highest memory use seen.
   let revision = 0;
+  let clubRevision = 0;
+  let tid = "";
+  let base = "";
   let agent: ReturnType<typeof launchWorker> | undefined;
   let peakKiB = 0;
   try {
@@ -109,7 +117,6 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
       batch.set(seed.doc("internal/processor"), {
         uid: "queue-worker",
         enabled: true,
-        event: "winter-cup",
       });
       for (const uid of [owner, "assistant", ...players])
         batch.set(seed.doc(memberPath(uid)), {
@@ -153,6 +160,8 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
     ) {
       const id = randomUUID();
       const path = "requests/" + uid;
+      const club = (clubActions as readonly string[]).includes(action.kind);
+      const created = action.kind === "create";
 
       // Only the isolated fixture supplies a synthetic historical timestamp.
       // Run the real organiser transaction and receipt checks with normal rules.
@@ -165,8 +174,9 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
             uid,
             role: role(uid),
             id,
-            week: action.kind === "start" ? "" : c.monday,
-            revision,
+            week: club ? "" : c.monday,
+            ...(club ? {} : { tournament: tid }),
+            revision: club ? 0 : revision,
             action,
             at,
             pendingAt: at,
@@ -186,7 +196,14 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
         expect(receipt.exists()).toBe(false);
       } else {
         expect(result.get("error"), uid + " " + action.kind).toBeUndefined();
-        expect(result.get("result")).toBe(++revision);
+        expect(result.get("result")).toBe(
+          created ? 1 : club ? ++clubRevision : ++revision,
+        );
+        if (created) {
+          revision = 1;
+          tid = tournamentId(c.monday, id);
+          base = eventPath(tid);
+        }
         expect(receipt.get("submitted").toMillis()).toBe(time);
         expect(receipt.get("operator")).toBe("queue-worker");
         expect(receipt.get("uid")).toBe(uid);
@@ -208,26 +225,40 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
       );
 
     // Start the week just before the priority window opens.
-    await send(owner, { kind: "start", monday: c.monday }, c.priorityOpen - 2);
+    await send(
+      owner,
+      {
+        kind: "create",
+        name: "Timed Cup",
+        monday: c.monday,
+        allowOverlap: false,
+      },
+      c.priorityOpen - 2,
+    );
+
+    // In production even the organiser's own login cannot read a tournament's private state.
+    await assertFails(getDocFromServer(doc(db, tournamentPath(tid))));
+    await assertFails(getDocFromServer(doc(db, "history/" + tid)));
+    expect((await machine.doc(tournamentPath(tid)).get()).get("name")).toBe(
+      "Timed Cup",
+    );
 
     // The organiser gives the assistant staff access, through the normal submit.
     const grantId = randomUUID();
     const assigned = await submit(db, owner, {
       id: grantId,
-      week: c.monday,
-      revision,
+      week: "",
+      revision: 0,
       action: { kind: "role", target: "assistant", role: "staff" },
     });
-    expect(assigned).toEqual({ revision: ++revision });
+    expect(assigned).toEqual({ revision: ++clubRevision });
     peakKiB = Math.max(peakKiB, await agent!.next());
     expect(
       (await getDocFromServer(doc(db, memberPath("assistant")))).get("role"),
     ).toBe("staff");
 
     // The audit record names the organiser who made the change.
-    const audit = await getDocFromServer(
-      doc(db, base + "/weeks/" + c.monday + "/audit/" + grantId),
-    );
+    const audit = await getDocFromServer(doc(db, clubAuditPath(grantId)));
     expect(audit.get("role")).toBe("organiser");
     expect(audit.get("actor")).toBe("owner@example.test");
 
@@ -244,7 +275,7 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
     await env.withSecurityRulesDisabled(async (ctx) => {
       await ctx
         .firestore()
-        .doc("internal/season")
+        .doc(tournamentPath(tid))
         .update({ prior: ["A"] });
     });
 
@@ -286,7 +317,14 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
     await send(owner, { kind: "reoffer" }, c.swapDeadline - 23 * 3600000);
 
     // Helper: read the season document from the server.
-    const season = async () => getDocFromServer(doc(db, "internal/season"));
+    // Rules are off for this read, because only the worker may read a tournament.
+    const season = async () => {
+      let snap: { get: (field: string) => any; data: () => any } | undefined;
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        snap = await ctx.firestore().doc(tournamentPath(tid)).get();
+      });
+      return snap!;
+    };
 
     // P has lapsed, and Q now holds the seat with a deadline.
     const updated = await season();
@@ -307,6 +345,7 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
     const advance = {
       id: randomUUID(),
       week: c.monday,
+      tournament: tid,
       revision,
       action: { kind: "prepay", seat: 0, reference: "CUP-01" },
     };
@@ -323,7 +362,7 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
 
     // With the processor off, the worker reports paused and exits with code 2.
     await enable(false);
-    await assertFails(machine.doc("internal/season").get());
+    await assertFails(machine.doc(tournamentPath("2027-02-08-000000")).get());
     agent = launchWorker();
     await agent.next("paused");
     expect(await agent.stop()).toBe(2);
@@ -394,6 +433,7 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
       await submit(duty, "assistant", {
         id: approval,
         week: c.monday,
+        tournament: tid,
         revision,
         action: { kind: "approve" },
       }),
@@ -437,7 +477,7 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
     expect(night.get("frames")).toHaveLength(0);
 
     // The no-show warning for side b in fixture two.
-    const key = c.monday + "_Q2_b";
+    const key = tid + "_Q2_b";
     const path = warningsPath + "/" + key;
 
     // Helper: read the warning from the server.
@@ -451,6 +491,7 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
       submit(duty, "assistant", {
         id: randomUUID(),
         week: c.monday,
+        tournament: tid,
         revision,
         action: { kind: "approve" },
       }),
@@ -502,22 +543,21 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
     const corrected = (await warningReader.doc(path).get()).get("correctedBy");
     expect(corrected).toBeTruthy();
     expect(
-      (
-        await getDocFromServer(
-          doc(db, base + "/weeks/" + c.monday + "/audit/" + corrected),
-        )
-      ).get("reason"),
+      (await getDocFromServer(doc(db, clubAuditPath(corrected)))).get("reason"),
     ).toBe(correction.reason);
 
     // The pot is unchanged, and the public board does not show the correction.
     expect((await season()).get("pot")).toBe(300);
     expect(
-      JSON.stringify(
-        (
-          await getDocFromServer(doc(db, "publicCompetitions/winter-cup"))
-        ).data(),
-      ),
+      JSON.stringify((await getDocFromServer(doc(db, boardPath(tid)))).data()),
     ).not.toContain("correctedBy");
+
+    // The startup check follows the latest operation, so end on one for this tournament.
+    await send(
+      owner,
+      { kind: "incident", reason: "Closing check" },
+      second + 5,
+    );
 
     // The worker stops cleanly.
     expect(await agent.stop()).toBe(0);

@@ -1,0 +1,274 @@
+// Checks that one tournament's operation cannot touch another's records, and that overlapping dates need both sides' consent.
+import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+} from "@firebase/rules-unit-testing";
+import {
+  doc,
+  serverTimestamp,
+  Timestamp,
+  writeBatch,
+  type Firestore,
+  type WriteBatch,
+} from "firebase/firestore";
+import { expect, it, vi } from "vitest";
+import { ownerRules } from "../scripts/owner-rules";
+import {
+  boardPath,
+  eventPath,
+  memberPath,
+  tournamentPath,
+} from "../src/app/paths";
+import { tournamentId } from "../src/domain/tournaments";
+
+// Two tournaments, with ids in the real format.
+const a = "2027-02-08-aaaaaa";
+const b = "2027-02-08-bbbbbb";
+
+it("lets an operation for one tournament write only that tournament's records", async () => {
+  expect(process.env.FIRESTORE_EMULATOR_HOST).toBe("127.0.0.1:18588");
+  const env = await initializeTestEnvironment({
+    projectId: "demo-crinkly-isolation",
+    firestore: {
+      host: "127.0.0.1",
+      port: 18588,
+      rules: readFileSync("firestore.rules", "utf8"),
+    },
+  });
+  try {
+    await env.clearFirestore();
+
+    // The submitted request is pending, so the operation can match it.
+    const pendingAt = Timestamp.now();
+    const operationId = randomUUID();
+    const action = { kind: "incident", reason: "Check the table" };
+    const state = (id: string) => ({
+      id,
+      name: "Cup " + id.slice(-1),
+      monday: "2027-02-08",
+      allowOverlap: true,
+      phase: "Registration",
+      revision: 1,
+      lastOperation: "older",
+      pot: 0,
+      fixtures: [],
+    });
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const admin = ctx.firestore();
+      const batch = admin.batch();
+      batch.set(admin.doc(memberPath("org")), {
+        role: "organiser",
+        email: "org@example.test",
+      });
+      batch.set(admin.doc("club/control"), {
+        lastOperation: "older",
+        revision: 0,
+      });
+      batch.set(admin.doc("requests/org"), {
+        id: operationId,
+        uid: "org",
+        role: "organiser",
+        week: "2027-02-08",
+        tournament: a,
+        revision: 1,
+        action,
+        pendingAt,
+      });
+      for (const id of [a, b])
+        batch.set(admin.doc(tournamentPath(id)), state(id));
+      await batch.commit();
+    });
+
+    // The organiser signs in and commits operation batches like the worker does.
+    const org = env
+      .authenticatedContext("org", {
+        email: "org@example.test",
+        email_verified: true,
+        firebase: { sign_in_provider: "google.com", identities: {} },
+      })
+      .firestore() as unknown as Firestore;
+
+    // An operation for tournament A, plus any extra writes to try.
+    const operation = (extra: (batch: WriteBatch) => void) => {
+      const batch = writeBatch(org);
+      batch.set(doc(org, "club/control"), {
+        lastOperation: operationId,
+        revision: 0,
+      });
+      batch.set(doc(org, "operations/" + operationId), {
+        uid: "org",
+        role: "organiser",
+        week: "2027-02-08",
+        tournament: a,
+        ownSeat: -1,
+        fingerprint: "x",
+        revision: 2,
+        action,
+        operator: "org",
+        at: serverTimestamp(),
+        submitted: pendingAt,
+        warnings: [],
+        statements: [],
+        ratingHash: "",
+      });
+      batch.set(doc(org, tournamentPath(a)), {
+        ...state(a),
+        revision: 2,
+        lastOperation: operationId,
+      });
+      extra(batch);
+      return batch;
+    };
+    const view = (revision: number) => ({
+      summary: "x",
+      desk: { revision },
+    });
+
+    // Writes into tournament B alongside an operation for A are all refused.
+    for (const attempt of [
+      (batch: WriteBatch) =>
+        batch.set(doc(org, eventPath(b) + "/views/organiser"), view(1)),
+      (batch: WriteBatch) =>
+        batch.set(doc(org, eventPath(b) + "/entries/org"), view(1)),
+      (batch: WriteBatch) =>
+        batch.set(doc(org, boardPath(b)), {
+          published: true,
+          id: b,
+          name: "Cup b",
+          monday: "2027-02-08",
+          phase: "Registration",
+          matches: [],
+        }),
+      (batch: WriteBatch) =>
+        batch.set(doc(org, tournamentPath(b)), {
+          ...state(b),
+          revision: 2,
+          lastOperation: operationId,
+        }),
+    ])
+      await assertFails(operation(attempt).commit());
+
+    // The same operation writing tournament A's own records is accepted.
+    await assertSucceeds(
+      operation((batch) =>
+        batch.set(doc(org, eventPath(a) + "/views/organiser"), view(2)),
+      ).commit(),
+    );
+  } finally {
+    await env.cleanup();
+  }
+}, 30000);
+
+// Each tournament's overlap setting, and whether the second one is accepted.
+it.each([
+  [false, false, false],
+  [true, false, false],
+  [false, true, false],
+  [true, true, true],
+])(
+  "handles a second tournament on the same dates (first shares %s, second shares %s)",
+  async (first, second, accepted) => {
+    expect(process.env.FIRESTORE_EMULATOR_HOST).toBe("127.0.0.1:18588");
+    const env = await initializeTestEnvironment({
+      projectId: "demo-crinkly-overlap",
+      firestore: {
+        host: "127.0.0.1",
+        port: 18588,
+        rules: ownerRules(readFileSync("firestore.rules", "utf8")),
+      },
+    });
+    try {
+      await env.clearFirestore();
+      const root = "trials/owner/";
+      const email = "nominee@example.test";
+      const monday = "2027-02-08";
+      const ids = [randomUUID(), randomUUID()];
+      const tids = ids.map((id) => tournamentId(monday, id));
+
+      // Seed the owner's access, and the boards the new tournaments will publish to.
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        const admin = ctx.firestore();
+        const batch = admin.batch();
+        batch.set(admin.doc(root + "internal/access"), { ownerEmail: email });
+        batch.set(admin.doc(root + "internal/setup"), { ownerEmail: email });
+        for (const edition of ["staff", "organiser"])
+          batch.set(admin.doc(root + "handbooks/" + edition), {
+            edition,
+            pages: "[]",
+          });
+        batch.set(admin.doc(root + "publicCompetitions/installation"), {
+          published: true,
+          ready: false,
+          demo: false,
+        });
+        await batch.commit();
+      });
+      const owner = env
+        .authenticatedContext("owner", {
+          email,
+          email_verified: true,
+          firebase: { sign_in_provider: "google.com", identities: {} },
+        })
+        .firestore() as unknown as Firestore;
+
+      // Switch the app into owner-trial mode, then start the checker.
+      vi.stubEnv("MODE", "owner-trial");
+      const { enrol, submit } = await import("../src/processor/requests");
+      const { supervise } = await import("../src/processor/organiser");
+      await enrol(owner, "owner", email, true);
+      const checks: string[] = [];
+      const stop = supervise(owner, "owner", true, (reason) =>
+        checks.push(reason),
+      );
+      try {
+        // The first tournament is always accepted.
+        const create = (id: string, name: string, allowOverlap: boolean) =>
+          submit(owner, "owner", {
+            id,
+            week: "",
+            revision: 0,
+            action: { kind: "create", name, monday, allowOverlap },
+          });
+        expect(await create(ids[0], "First Cup", first)).toEqual({
+          revision: 1,
+        });
+
+        // The second is refused unless both sides allow sharing the dates.
+        const result = create(ids[1], "Second Cup", second);
+        if (accepted) {
+          expect(await result).toEqual({ revision: 1 });
+          await env.withSecurityRulesDisabled(async (ctx) => {
+            const snap = await ctx
+              .firestore()
+              .doc(root + tournamentPath(tids[1]))
+              .get();
+            expect(snap.get("phase")).toBe("Registration");
+          });
+        } else {
+          await expect(result).rejects.toThrow(
+            "Those dates clash with First Cup.",
+          );
+          await env.withSecurityRulesDisabled(async (ctx) => {
+            const snap = await ctx
+              .firestore()
+              .doc(root + tournamentPath(tids[1]))
+              .get();
+            expect(snap.exists).toBe(false);
+          });
+        }
+        await vi.waitFor(() =>
+          expect(checks.filter(Boolean), checks.join(",")).toEqual([]),
+        );
+      } finally {
+        stop();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      await env.cleanup();
+    }
+  },
+  60000,
+);

@@ -18,6 +18,12 @@ export const playerName = z
       ),
   );
 
+// A tournament name. It must be 2 to 40 characters, with no blanks at either end.
+export const tournamentName = z.string().trim().min(2).max(40);
+
+// The actions that belong to the whole club, not to one tournament. Their requests carry no tournament.
+export const clubActions = ["role", "correctWarning", "create"] as const;
+
 // A seat number from 0 to 15. There are sixteen seats in the draw.
 const seatNumber = z.int().min(0).max(15);
 
@@ -147,10 +153,12 @@ export const action = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("refund"), reference: receiptReference }),
   z.strictObject({ kind: z.literal("cancel"), reason: explanation }),
 
-  // Starting a week, and a player joining it with their name and preferred slots.
+  // Creating a tournament, and a player joining it with their name and preferred slots.
   z.strictObject({
-    kind: z.literal("start"),
+    kind: z.literal("create"),
+    name: tournamentName,
     monday: z.iso.date(),
+    allowOverlap: z.boolean(),
   }),
   z.strictObject({
     kind: z.literal("join"),

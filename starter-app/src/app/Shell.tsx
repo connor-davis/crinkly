@@ -16,7 +16,7 @@ import {
   SheetClose,
 } from "../components/ui/sheet";
 import { Ellipsis } from "lucide-react";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { z } from "zod";
 import { onAuthStateChanged } from "firebase/auth";
@@ -32,7 +32,7 @@ import {
 import { Badge } from "../components/ui/badge";
 import { ScrollArea } from "../components/ui/scroll-area";
 import { Button } from "../components/ui/button";
-import { eventId, roles } from "./demo";
+import { roles } from "./demo";
 import { memberPath } from "./paths";
 import {
   auth,
@@ -45,11 +45,15 @@ import {
   useRecord,
 } from "./firebase";
 import { areas, board } from "./model";
+import { useTournaments } from "./tournaments";
 import { session, publicBoard } from "./sessionContext";
 import "../styles/shell.css";
 
 // Logo image used in the navigation and on the sign-in pages.
 const crest = "/crest-192.png";
+
+// What the pages see before any tournament has been published.
+const noBoard: z.infer<typeof board> = { published: true, matches: [] };
 
 // Shape of the saved member record. It gives the signed-in user their role, name and picture.
 const membership = z.object({
@@ -130,9 +134,16 @@ export function Shell() {
 
   // Signed-out spectators only need scores. Reading the player book needs
   // neither the installation status nor a live tournament subscription.
-  const latest = useRecord(
-    member || spectator ? "publicCompetitions/" + eventId : undefined,
-    board,
+  const listed = useTournaments(member || spectator);
+  const featured = listed?.featured;
+  const latest = useMemo(
+    () =>
+      listed && {
+        value: featured ?? noBoard,
+        cached: listed.cached,
+        error: listed.error,
+      },
+    [listed, featured],
   );
 
   // Persist only strict, published score fields. All private snapshots stay in memory.
@@ -283,6 +294,9 @@ export function Shell() {
           matches: data?.value && (data.value.phase ? data.value.matches : []),
           phase: data?.value?.phase,
           monday: data?.value?.monday,
+          tournament: featured?.id,
+          tournaments: listed?.list,
+          loaded: !!listed,
           paused: !!alert,
           cached: !connected || data?.cached || grant?.cached,
           error: data?.error,

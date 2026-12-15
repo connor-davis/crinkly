@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
 import { expect, test, type Page } from "@playwright/test";
+import { demoTournament } from "../src/app/demo";
 import { workerRules } from "../scripts/worker-rules";
 import { fits } from "./interactions";
 
@@ -50,7 +51,7 @@ test("a staff report is verified while every organiser browser is closed", async
     await ctx
       .firestore()
       .doc("internal/processor")
-      .set({ uid: "queue-worker", event: "winter-cup", enabled: true });
+      .set({ uid: "queue-worker", enabled: true });
   });
 
   // Starts the queue worker as a separate process, with a small memory limit.
@@ -60,10 +61,28 @@ test("a staff report is verified while every organiser browser is closed", async
   });
   const exited = once(agent, "exit");
   try {
-    // Opens the schedule as the organiser, if the season has not started.
-    if (!(await read("internal/season"))) {
+    // Removes the seeded demo board, so the organiser sees the create form.
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await ctx
+        .firestore()
+        .doc("publicCompetitions/" + demoTournament)
+        .delete();
+    });
+
+    // Creates a tournament as the organiser, through the queue worker, if an earlier browser has not.
+    let created = false;
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const found = await ctx
+        .firestore()
+        .collection("tournaments")
+        .limit(1)
+        .get();
+      created = !found.empty;
+    });
+    if (!created) {
       await account(page, "organiser/tournament", "Organiser");
-      await page.getByRole("button", { name: "Schedule registration" }).click();
+      await page.getByLabel("Tournament name").fill("Worker Cup");
+      await page.getByRole("button", { name: "Create tournament" }).click();
       await expect(
         page.getByRole("heading", { name: "0 entries" }),
       ).toBeVisible();

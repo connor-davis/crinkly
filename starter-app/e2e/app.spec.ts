@@ -4,7 +4,7 @@ import { choose, fits, googleAccount } from "./interactions";
 import { test, expect, type Page } from "@playwright/test";
 import { initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
-import { demoBoard, eventId, roles } from "../src/app/demo";
+import { demoBoard, demoTournament, roles } from "../src/app/demo";
 import { areas } from "../src/app/model";
 import assert from "node:assert/strict";
 
@@ -15,11 +15,18 @@ assert.equal(process.env.FIRESTORE_EMULATOR_HOST, "127.0.0.1:18588");
 const db = getFirestore(initializeApp({ projectId: "demo-crinkly-test" }));
 
 // The public competition board document that the tests change.
-const ref = db.doc("publicCompetitions/" + eventId);
+const ref = db.doc("publicCompetitions/" + demoTournament);
 
 // Closes the database connection after all tests finish.
 test.afterAll(async () => {
   await db.terminate();
+});
+
+// A board a test took away so the organiser sees the create form; it is put back after the test.
+let heldBoard: FirebaseFirestore.DocumentData | undefined;
+test.afterEach(async () => {
+  if (heldBoard) await ref.set(heldBoard);
+  heldBoard = undefined;
 });
 
 // Gives every test a longer wait time for page elements.
@@ -122,7 +129,10 @@ test("signed out visitors can browse the spectator pages and read notices", asyn
   await fits(page);
   await page.locator(".guestNav").getByText("Schedule").click();
   await expect(page.locator(".mp-fixture").first()).toBeVisible();
-  expect([...targets]).toEqual(["publicCompetitions/" + eventId]);
+  // Guests only listen to the public board collection, never to private records.
+  expect(
+    [...targets].every((t) => t === "publicCompetitions/" + demoTournament),
+  ).toBe(true);
   await expect(page.locator('a[href*="/matches/"]')).toHaveCount(0);
   await fits(page);
 
@@ -563,7 +573,7 @@ test("offline registration keeps a new player draft without submitting or storin
   page,
   context,
 }) => {
-  const entry = db.doc("events/" + eventId + "/entries/demo-player");
+  const entry = db.doc("events/" + demoTournament + "/entries/demo-player");
   const requests = db.doc("requests/demo-player");
   const original = (await entry.get()).data();
   const previous = (await requests.get()).data();
@@ -625,11 +635,11 @@ test("another device cannot clear an unsent incident or claim it was saved", asy
   page,
   browser,
 }) => {
-  const duty = db.doc("events/" + eventId + "/views/staff");
+  const duty = db.doc("events/" + demoTournament + "/views/staff");
   const requests = db.doc("requests/demo-staff");
   const original = (await duty.get()).data();
   const previous = (await requests.get()).data();
-  const season = db.doc("internal/season");
+  const season = db.doc("tournaments/" + demoTournament);
   const oldSeason = (await season.get()).data();
   // A second phone, signed in as the same staff account, to test the other device's draft.
   const phone = await browser.newPage();
@@ -687,7 +697,7 @@ test("offline staff notes require review after the current fixture changes", asy
   page,
   context,
 }) => {
-  const duty = db.doc("events/" + eventId + "/views/staff");
+  const duty = db.doc("events/" + demoTournament + "/views/staff");
   const requests = db.doc("requests/demo-staff");
   const original = (await duty.get()).data();
   const previous = (await requests.get()).data();
@@ -729,6 +739,9 @@ test("offline tournament controls cannot queue a commit", async ({
   page,
   context,
 }) => {
+  // With no tournament on the board the organiser gets the create form.
+  heldBoard = (await ref.get()).data();
+  await ref.delete();
   await page.goto("/app/organiser/tournament");
   await quickSignIn(page, "Organiser");
   // Opens the Monday picker and checks only Mondays can be chosen.
@@ -753,10 +766,11 @@ test("offline tournament controls cannot queue a commit", async ({
   await expect(picker).not.toHaveAttribute("aria-label", initial!);
   await expect(calendar).toBeHidden();
   await expect(page.locator("select,input[type=date]")).toHaveCount(0);
-  const start = page.getByRole("button", { name: "Open registration" });
+  await page.getByLabel("Tournament name").fill("Offline Cup");
+  const start = page.getByRole("button", { name: "Create tournament" });
   await expect(start).toBeEnabled();
-  const ref = db.doc("internal/season");
-  const revision = (await ref.get()).data()?.revision;
+  const created = db.collection("tournaments");
+  const before = (await created.get()).size;
   try {
     await context.setOffline(true);
     await expect(start).toBeDisabled();
@@ -767,7 +781,7 @@ test("offline tournament controls cannot queue a commit", async ({
     await context.setOffline(false);
   }
   await expect(start).toBeEnabled();
-  expect((await ref.get()).data()?.revision).toEqual(revision);
+  expect((await created.get()).size).toEqual(before);
 });
 
 test("organiser shares an optional member-only WhatsApp invite and removes it", async ({
@@ -1317,7 +1331,7 @@ test("prize projections follow the current pot and distinguish a full field exam
   page,
 }) => {
   // Changes the pot and the Monday in the prize summary, then checks the panel follows.
-  const summary = db.doc("events/" + eventId + "/views/prizes");
+  const summary = db.doc("events/" + demoTournament + "/views/prizes");
   const original = await summary.get();
   const event = await ref.get();
   try {

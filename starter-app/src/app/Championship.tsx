@@ -9,7 +9,7 @@ import { Leaderboard } from "../features/bracket/Leaderboard";
 import { Bracket, Mark, PrizeChart } from "../features/bracket/Bracket";
 import { snapshot } from "../domain/desk";
 import { Week } from "../domain/week";
-import { eventId } from "./demo";
+import { eventPath } from "./paths";
 import { useRecord } from "./firebase";
 import { areas, bestOf, type Match } from "./model";
 import { session, publicBoard } from "./sessionContext";
@@ -154,7 +154,7 @@ const prizeSummary = z.object({
 
 // The prize panel. Shows the projected pot while the event runs, or the final prize chart.
 function CurrentPrizes() {
-  const { phase, monday, matches } = useContext(publicBoard);
+  const { phase, monday, matches, tournament } = useContext(publicBoard);
   const { role } = useContext(session);
 
   const final = matches?.find(
@@ -168,14 +168,16 @@ function CurrentPrizes() {
         !["Complete", "Abandoned", "Cancelled", "Setup"].includes(phase)));
 
   const summary = useRecord(
-    active && role ? "events/" + eventId + "/views/prizes" : undefined,
+    active && role && tournament
+      ? eventPath(tournament) + "/views/prizes"
+      : undefined,
     prizeSummary,
   );
 
   // Tournaments created before the member projection get it on the next decision.
   const legacy = useRecord(
-    active && role === "organiser" && summary?.error
-      ? "events/" + eventId + "/views/organiser"
+    active && role === "organiser" && tournament && summary?.error
+      ? eventPath(tournament) + "/views/organiser"
       : undefined,
     snapshot,
   );

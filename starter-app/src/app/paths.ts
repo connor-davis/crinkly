@@ -22,3 +22,24 @@ export const communityPath = "club/community";
 // The club ratings table and the top ten board.
 export const ratingsPath = "club/ratings";
 export const topTenPath = "club/topTen";
+
+// The private state of one tournament. Only the worker reads it.
+export const tournamentPath = (tid: string) => "tournaments/" + tid;
+
+// The public board of one tournament.
+export const boardPath = (tid: string) => "publicCompetitions/" + tid;
+
+// The folder that holds the per-tournament records, such as entries and views.
+export const eventPath = (tid: string) => "events/" + tid;
+
+// The archive of one finished tournament.
+export const historyPath = (tid: string) => "history/" + tid;
+
+// The registration dates of one tournament.
+export const registrationPath = (tid: string) => "registrationWindows/" + tid;
+
+// The record the worker keeps for the last operation it saved. Rules use it to find that operation.
+export const controlPath = "club/control";
+
+// The audit record of one club-wide operation, such as a role change.
+export const clubAuditPath = (id: string) => "clubAudit/" + id;

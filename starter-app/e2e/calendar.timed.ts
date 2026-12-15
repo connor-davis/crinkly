@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import assert from "node:assert/strict";
 import { initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
+import { demoTournament } from "../src/app/demo";
 import { calendar } from "../src/domain/calendar";
 import { apply, blank, project } from "../src/domain/competition";
 import { publicBoard } from "../src/processor/organiser";
@@ -12,6 +13,11 @@ assert.equal(process.env.FIRESTORE_EMULATOR_HOST, "127.0.0.1:18588");
 
 // Admin connection to the test emulator, used to write the board and projections.
 const db = getFirestore(initializeApp({ projectId: "demo-crinkly-test" }));
+
+// Removes the seeded demo board, so each test's own tournament is the featured one.
+test.beforeEach(async () => {
+  await db.doc("publicCompetitions/" + demoTournament).delete();
+});
 
 // Closes the database connection after all the tests finish.
 test.afterAll(async () => {
@@ -50,7 +56,12 @@ test("organiser and player phones follow Johannesburg deadlines across rest week
     blank(),
     owner,
     "organiser",
-    { kind: "start", monday: c.monday },
+    {
+      kind: "create",
+      name: "Calendar Cup",
+      monday: c.monday,
+      allowOverlap: false,
+    },
     c.priorityOpen,
   );
   s.prior = [uid];
@@ -58,12 +69,12 @@ test("organiser and player phones follow Johannesburg deadlines across rest week
   // Feed projections only. The independent request test covers persisted timestamps.
   async function publish() {
     const batch = db.batch();
-    batch.set(db.doc("publicCompetitions/winter-cup"), publicBoard(s));
-    batch.set(db.doc("events/winter-cup/views/organiser"), {
+    batch.set(db.doc("publicCompetitions/" + s.id), publicBoard(s));
+    batch.set(db.doc("events/" + s.id + "/views/organiser"), {
       summary: "Calendar",
       desk: project(s, "organiser", owner),
     });
-    batch.set(db.doc("events/winter-cup/entries/" + uid), {
+    batch.set(db.doc("events/" + s.id + "/entries/" + uid), {
       summary: "Calendar",
       desk: project(s, "player", uid),
     });
@@ -226,7 +237,7 @@ test("organiser and player phones follow Johannesburg deadlines across rest week
 
     // Refunds must be recorded before the next tournament can start.
     const next = page.getByRole("button", {
-      name: "Archive and start next tournament",
+      name: "Create tournament",
     });
     await expect(
       page.getByRole("link", { name: "Record outstanding refunds" }),
@@ -241,6 +252,7 @@ test("organiser and player phones follow Johannesburg deadlines across rest week
       c.lock + 4000,
     );
     await publish();
+    await page.getByLabel("Tournament name").fill("Next Cup");
     await expect(next).toBeEnabled();
   } finally {
     await player.close();
@@ -256,7 +268,12 @@ test("match desk follows the first break, lag, overnight hold and Friday arrival
     blank(),
     owner,
     "organiser",
-    { kind: "start", monday: c.monday },
+    {
+      kind: "create",
+      name: "Calendar Cup",
+      monday: c.monday,
+      allowOverlap: false,
+    },
     c.priorityOpen,
   );
   // Applies one organiser action to the tournament state, at an optional time.
@@ -277,8 +294,8 @@ test("match desk follows the first break, lag, overnight hold and Friday arrival
   // Saves the public board and the organiser desk to the emulator.
   async function publish() {
     const batch = db.batch();
-    batch.set(db.doc("publicCompetitions/winter-cup"), publicBoard(s));
-    batch.set(db.doc("events/winter-cup/views/organiser"), {
+    batch.set(db.doc("publicCompetitions/" + s.id), publicBoard(s));
+    batch.set(db.doc("events/" + s.id + "/views/organiser"), {
       summary: "Clock",
       desk: project(s, "organiser", owner),
     });
@@ -511,7 +528,7 @@ test("an abandoned tournament shows the right refund and credit controls on phon
   }
 
   // Starts the tournament, then adds 16 entrants.
-  act({ kind: "start", monday });
+  act({ kind: "create", name: "Calendar Cup", monday, allowOverlap: false });
   for (let i = 0; i < 16; i++) {
     act(
       {
@@ -532,7 +549,7 @@ test("an abandoned tournament shows the right refund and credit controls on phon
 
   // Both first-round players pay cash and check in.
   for (const seat of [0, 1]) {
-    act({ kind: "prepay", seat, reference: "CASH-" + seat });
+    act({ kind: "prepay", seat, reference: "ADV-" + seat });
     act({ kind: "check", side: seat ? "b" : "a", present: true });
   }
 
@@ -558,12 +575,12 @@ test("an abandoned tournament shows the right refund and credit controls on phon
   // Saves the public board, the organiser desk and this player's desk to the emulator.
   async function publish() {
     const batch = db.batch();
-    batch.set(db.doc("publicCompetitions/winter-cup"), publicBoard(s));
-    batch.set(db.doc("events/winter-cup/views/organiser"), {
+    batch.set(db.doc("publicCompetitions/" + s.id), publicBoard(s));
+    batch.set(db.doc("events/" + s.id + "/views/organiser"), {
       summary: "Settlement",
       desk: project(s, "organiser", owner),
     });
-    batch.set(db.doc("events/winter-cup/entries/" + uid), {
+    batch.set(db.doc("events/" + s.id + "/entries/" + uid), {
       summary: "Settlement",
       desk: project(s, "player", uid),
     });

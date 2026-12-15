@@ -3,6 +3,7 @@ import { createContext } from "react";
 import type { Profile } from "../features/account/Account";
 import type { Role } from "./demo";
 import type { Match } from "./model";
+import type { Tournament } from "./tournaments";
 
 // Who is signed in, their role and profile, and whether the app is ready and installed. Shell fills it in.
 export const session = createContext<{
@@ -22,6 +23,10 @@ export const publicBoard = createContext<{
   matches?: Match[];
   phase?: string;
   monday?: string;
+  // The featured tournament's id, and every published tournament. Loaded is false until the first answer.
+  tournament?: string;
+  tournaments?: Tournament[];
+  loaded?: boolean;
   paused?: boolean;
   cached?: boolean;
   error?: boolean;

@@ -314,18 +314,20 @@ export function results(s: State, live = false) {
   return records;
 }
 
+// Puts tournaments in date order. Two tournaments on the same Monday are ordered by id.
+const byDate = (a: State, b: State) =>
+  a.monday.localeCompare(b.monday) || (a.id ?? "").localeCompare(b.id ?? "");
+
 // Replay completed brackets by account. Only approved tournament names and
 // title counts belong in the members' projection.
 export function topTen(events: State[]) {
   const champions = new Map<string, { name: string; titles: number }>();
   const seen = new Set<string>();
-  for (const s of [...events].sort((a, b) =>
-    a.monday.localeCompare(b.monday),
-  )) {
-    // Only completed events count. Each Monday can only appear once.
+  for (const s of [...events].sort(byDate)) {
+    // Only completed events count. Each tournament can only appear once.
     if (s.phase !== "Complete") continue;
-    check(!seen.has(s.monday));
-    seen.add(s.monday);
+    check(!seen.has(s.id || s.monday));
+    seen.add(s.id || s.monday);
 
     // Check the event's results again before trusting its champion.
     results(s);
@@ -371,12 +373,10 @@ export function rebuild(events: State[], live = false) {
   let rated = 0;
 
   // Go through each event in date order.
-  for (const s of [...events].sort((x, y) =>
-    x.monday.localeCompare(y.monday),
-  )) {
-    // Each event date may only appear once.
-    check(!seen.has(s.monday));
-    seen.add(s.monday);
+  for (const s of [...events].sort(byDate)) {
+    // Each tournament may only appear once.
+    check(!seen.has(s.id || s.monday));
+    seen.add(s.id || s.monday);
     const eventStart = calendar(s.monday).start;
 
     // Seated players start at 1500 if they have no rating yet.

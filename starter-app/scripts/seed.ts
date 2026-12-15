@@ -3,8 +3,8 @@ import { seedHandbooks } from "./handbooks";
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
-import { demoBoard, eventId, roles } from "../src/app/demo";
-import { memberPath } from "../src/app/paths";
+import { demoBoard, demoTournament, roles } from "../src/app/demo";
+import { eventPath, memberPath, boardPath } from "../src/app/paths";
 import assert from "node:assert/strict";
 import { calendar } from "../src/domain/calendar";
 import { Timestamp } from "firebase-admin/firestore";
@@ -49,7 +49,7 @@ for (const role of roles) {
     if ((err as { code: string }).code !== "auth/uid-already-exists") throw err;
   }
   // Verifies the email and makes sure the member record exists.
-  const base = "events/" + eventId;
+  const base = eventPath(demoTournament);
   await auth.updateUser(uid, { emailVerified: true });
   const grant = db.doc(memberPath(uid));
   if (!(await grant.get()).exists)
@@ -74,7 +74,7 @@ if (!(await install.get()).exists)
 
 // Adds the organiser desk with the demo members, if it is not there yet.
 const { blank, project } = await import("./competition");
-const org = db.doc("events/" + eventId + "/views/organiser");
+const org = db.doc(eventPath(demoTournament) + "/views/organiser");
 if (!(await org.get()).get("desk"))
   await org.update({
     desk: {
@@ -88,15 +88,14 @@ if (!(await org.get()).get("desk"))
   });
 
 // Creates the public competition board, using demo data in test mode.
-const ref = db.doc("publicCompetitions/" + eventId);
-if (!(await ref.get()).exists)
-  await ref.create(test ? demoBoard : { published: true, matches: [] });
+// The local demo starts with no tournament, so the organiser creates the first one.
+const ref = db.doc(boardPath(demoTournament));
+if (test && !(await ref.get()).exists) await ref.create(demoBoard);
 
 // Adds the demo prize view in test mode.
-if (test && !(await db.doc("events/" + eventId + "/views/prizes").get()).exists)
-  await db
-    .doc("events/" + eventId + "/views/prizes")
-    .create({ monday: demoBoard.monday, pot: 800 });
+const prizes = db.doc(eventPath(demoTournament) + "/views/prizes");
+if (test && !(await prizes.get()).exists)
+  await prizes.create({ monday: demoBoard.monday, pot: 800 });
 
 // Separate practice event. Use the emulator clock and preserve an existing draw.
 const window = db.doc("registrationWindows/practice");

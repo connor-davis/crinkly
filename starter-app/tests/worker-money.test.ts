@@ -1,5 +1,12 @@
 // Checks that cash and prize money are recorded for the right people, and that private money data stays private.
-import { memberPath, statementPath, ratingsPath } from "../src/app/paths";
+import {
+  memberPath,
+  statementPath,
+  ratingsPath,
+  tournamentPath,
+  boardPath,
+  eventPath,
+} from "../src/app/paths";
 import { it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -21,7 +28,6 @@ import {
   publicBoard,
   checkPublication,
 } from "../src/processor/organiser";
-import { base } from "../src/processor/requests";
 import { winsRequired } from "../src/app/model";
 import { type Action } from "../src/domain/desk";
 
@@ -89,6 +95,7 @@ it("publishes assigned cash, automatic ratings and private final awards with a n
       uid,
       id,
       week: state.monday,
+      tournament: state.id,
       revision: state.revision,
       role: role(uid),
       action,
@@ -106,16 +113,15 @@ it("publishes assigned cash, automatic ratings and private final awards with a n
     env.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
       const batch = db.batch();
-      batch.set(db.doc("internal/season"), state);
-      batch.set(db.doc("publicCompetitions/winter-cup"), publicBoard(state));
-      batch.set(db.doc(base + "/views/prizes"), {
+      batch.set(db.doc(tournamentPath(state.id)), state);
+      batch.set(db.doc(boardPath(state.id)), publicBoard(state));
+      batch.set(db.doc(eventPath(state.id) + "/views/prizes"), {
         monday: state.monday,
         pot: state.pot,
       });
       batch.set(db.doc("internal/processor"), {
         uid: "robot",
         enabled: true,
-        event: "winter-cup",
       });
       for (const uid of accounts)
         batch.set(db.doc(memberPath(uid)), {
@@ -130,8 +136,9 @@ it("publishes assigned cash, automatic ratings and private final awards with a n
 
   // Helper: apply one action, bump the revision and check the result.
   const advance = (action: Action, uid = "owner") => {
-    const next = apply(state, uid, role(uid), action);
-    next.revision = state.revision + 1;
+    const created = action.kind === "create";
+    const next = apply(created ? blank() : state, uid, role(uid), action);
+    next.revision = created ? 1 : state.revision + 1;
     verify(next);
     state = next;
   };
@@ -139,7 +146,12 @@ it("publishes assigned cash, automatic ratings and private final awards with a n
     await env.clearFirestore();
 
     // Set up the tournament, with sixteen players joined, drawn and confirmed.
-    advance({ kind: "start", monday });
+    advance({
+      kind: "create",
+      name: "Money Cup",
+      monday,
+      allowOverlap: false,
+    });
     accounts.slice(3).forEach((uid, i) =>
       advance(
         {
@@ -171,14 +183,14 @@ it("publishes assigned cash, automatic ratings and private final awards with a n
     // Staff record the cash. The worker then processes it.
     const cash = await send("staff", state, charge);
     expect((await cash())?.result).toBe(state.revision + 1);
-    state = (await read(machine, "internal/season")) as State;
+    state = (await read(machine, tournamentPath(state.id))) as State;
 
     // The pot is 100 and nobody has attended yet.
     expect(state.pot).toBe(100);
     expect(state.attendance).toEqual({});
 
     // The fee is recorded as received.
-    const fee = (await read(payer, reference))![monday].fee;
+    const fee = (await read(payer, reference))![state.id].fee;
     expect(fee).toMatchObject({
       channel: "Advance cash",
       reference: "CW-006",
@@ -197,7 +209,9 @@ it("publishes assigned cash, automatic ratings and private final awards with a n
 
     // A player cannot write their own award.
     await assertFails(
-      setDoc(doc(payer, reference), { [monday]: { award: { amount: 1600 } } }),
+      setDoc(doc(payer, reference), {
+        [state.id]: { award: { amount: 1600 } },
+      }),
     );
 
     // Prepare the last provisional frame using only synthetic participants.
@@ -219,7 +233,7 @@ it("publishes assigned cash, automatic ratings and private final awards with a n
     // Staff approve the last match. The worker then publishes the ratings.
     const final = await send("staff", state, { kind: "approve" });
     expect((await final())?.result).toBe(state.revision + 1);
-    state = (await read(machine, "internal/season")) as State;
+    state = (await read(machine, tournamentPath(state.id))) as State;
 
     // The owner can read the ratings, and staff cannot.
     const ratings = ratingsPath;
@@ -251,7 +265,7 @@ it("publishes assigned cash, automatic ratings and private final awards with a n
       const uid = state.entries.find(
         (entry) => entry.name === state.fixtures[14][side],
       )!.player;
-      const report = (await read(user(uid), statement(uid)))![monday];
+      const report = (await read(user(uid), statement(uid)))![state.id];
       expect(report.award).toEqual(
         side === "a"
           ? { amount: 1100, place: "Champion" }
@@ -261,7 +275,7 @@ it("publishes assigned cash, automatic ratings and private final awards with a n
     }
 
     // The fee is unchanged after finishing.
-    expect((await read(payer, reference))![monday].fee).toEqual(fee);
+    expect((await read(payer, reference))![state.id].fee).toEqual(fee);
 
     // The final independent check must pass.
     await checkPublication(machine);

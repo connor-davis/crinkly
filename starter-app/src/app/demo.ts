@@ -1,7 +1,7 @@
 // Fake data for local testing and the owner trial. Real builds get no fake players.
 
-// The id of the demo event.
-export const eventId = "winter-cup";
+// The id of the demo tournament: its Monday, then six hex digits.
+export const demoTournament = "2027-02-08-5eed01";
 
 // True for real hosted builds. These builds must never show fake players.
 const hostedBuild =
@@ -76,6 +76,8 @@ export const friday = [
 // A demo copy of the public board, with the qualifiers and the Friday matches.
 export const demoBoard = {
   published: true,
+  id: demoTournament,
+  name: "Demo Cup",
   phase: "Playing",
   monday: "2027-02-08",
   matches: [...qualifiers, ...friday],
