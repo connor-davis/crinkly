@@ -60,7 +60,7 @@ export function Registration({ uid }: { uid: string }) {
   if (!dates.value || claim.error) return <p>Registration unavailable</p>;
   const c = calendar(dates.value.monday);
 
-  // Sends the entry. Every slot and the Friday tick must be filled in first.
+  // Sends the entry after the player chooses slots and confirms the knockout days.
   async function submit() {
     if (pending || !friday || !slots.length) return;
     setPending(true);

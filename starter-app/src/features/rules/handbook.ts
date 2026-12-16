@@ -4,7 +4,7 @@ import { z } from "zod";
 // A fingerprint (SHA-256) of the approved rating guide. Any other HTML is refused.
 // Only render the reviewed, self-contained document in the sandbox.
 export const ratingGuideHash =
-  "b86baf853ed6fa0c5ea79f72d2ad20de6c722a57b1e9928773aa89e43edebc34";
+  "bff8634edfe7844f22a3504195b700d494801b2684f8ed2d42cd77ed23b80db8";
 
 // A two-part row, such as a label and its value.
 const pair = z.tuple([z.string().min(1), z.string().min(1)]);

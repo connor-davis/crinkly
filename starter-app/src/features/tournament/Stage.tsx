@@ -154,7 +154,7 @@ export function Stage({
     case "Draw review":
       return (
         <>
-          <h2>Check all eight pairings</h2>
+          <h2>Check every pairing and bye</h2>
           <p>{d.waiting} reserves · Private until approved</p>
           {timed && dates && (
             <p role="status">

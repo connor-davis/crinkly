@@ -13,7 +13,7 @@ type Step = { title: string; body: string; page?: string; target?: string };
 // Builds a CSS selector that finds the nav link for a path.
 const link = (to: string) => `a[href$="${to}"]`;
 
-// Steps every role sees: the live bracket and the schedule.
+// Steps every role sees: the live bracket, schedule and private Alerts.
 const shared: Step[] = [
   {
     title: "Live bracket",
@@ -22,8 +22,14 @@ const shared: Step[] = [
   },
   {
     title: "Schedule",
-    body: "Match times for the whole week, in South African time.",
+    body: "The tournament's published dates and match times, in South African time.",
     target: link("/schedule"),
+  },
+  {
+    title: "Alerts",
+    body: "Your private inbox keeps day-before checks, reserve call-ups and refund decisions. Open it from the bell. You can allow phone notifications here too.",
+    page: "/alerts",
+    target: link("/alerts"),
   },
 ];
 
@@ -32,29 +38,35 @@ const steps: Record<Role, Step[]> = {
   player: [
     {
       title: "Welcome to Crinkly",
-      body: "This short tour shows where everything is. 16 players, one table, one champion.",
+      body: "This short tour shows where everything is. Check each tournament's places, dates and prizes before entering.",
     },
     {
       title: "Tournaments",
-      body: "Every open and upcoming tournament with its dates, R100 entry fee and registration times. Choose one to view and enter it.",
+      body: "Every open and upcoming tournament with its dates, entry fee and registration times. The organiser sets the fee; the default is R100. Choose one to view and enter it.",
       page: "/player",
       target: link("/player/tournaments"),
     },
     {
       title: "Registration",
-      body: "When entries open, choose every time slot you can play and confirm Friday. Entries open Wednesday 12:00 and close Thursday 20:00 in the week before play.",
+      body: "When entries open, choose every time slot you can play and confirm all knockout days. Entries open Wednesday 12:00 and close Thursday 20:00 in the week before the tournament Monday.",
       page: "/player",
       target: link("/player/register"),
     },
     {
       title: "My entry",
-      body: "After the draw your qualifier appears here. Confirm your place in time, or decline so a reserve can play. Bring R100 cash if you haven’t paid.",
+      body: "After the draw your qualifier appears here. Confirm your place in time, or decline so a reserve can play. Bring the published entry fee if you haven’t paid.",
       page: "/player",
       target: link("/player/entry"),
     },
     {
+      title: "The day-before check",
+      body: "From noon the day before play, this card asks if you can come or stand by. Answer by the organiser's deadline, 20:00 by default. For a paid first-round place, I can't make it requests a refund for organiser approval. No notice means the bar keeps the fee.",
+      page: "/player/entry",
+      target: '[data-tour="day-before"]',
+    },
+    {
       title: "My fixtures",
-      body: "Your opponent, match time and live score. Win two frames to reach Friday.",
+      body: "Your opponent, match time and live score. The organiser sets the race for each round; qualifiers default to first to two frames.",
       page: "/player",
       target: link("/player/fixtures"),
     },
@@ -73,7 +85,7 @@ const steps: Record<Role, Step[]> = {
     ...shared,
     {
       title: "Rules",
-      body: "The full rulebook. Friday check-in is 17:00 sharp, with no grace period.",
+      body: "The full rulebook. Qualifiers allow arrival up to 30 minutes after kickoff. Check in by the published start for each knockout round.",
       target: link("/rules"),
     },
     {
@@ -89,13 +101,13 @@ const steps: Record<Role, Step[]> = {
     },
     {
       title: "Match desk",
-      body: "The match in play. Start the clock, check the score with both players and approve an agreed result.",
+      body: "One clear next button per match: check in, start, score, then done. Check the score with both players and approve an agreed result. Empty matches settle automatically ten minutes after check-in closes.",
       page: "/staff",
       target: link("/staff/table"),
     },
     {
       title: "Attendance",
-      body: "Check players in and take R100 cash. You can also record advance cash before match night.",
+      body: "Take the published entry fee and check in with one button, such as Take R150 cash and check in. Use Reserves here for standby arrivals. You can also record advance cash before match night.",
       page: "/staff",
       target: link("/staff/attendance"),
     },
@@ -107,7 +119,7 @@ const steps: Record<Role, Step[]> = {
     },
     {
       title: "Incidents",
-      body: "Report a dispute or problem. An organiser decides. Disputes, walkovers and byes always go to an organiser.",
+      body: "Report a dispute or recording error. An organiser reviews it and can correct an automatic walkover, vacancy or bye.",
       page: "/staff",
       target: link("/staff/incidents"),
     },
@@ -130,7 +142,7 @@ const steps: Record<Role, Step[]> = {
     },
     {
       title: "Tournament",
-      body: "Pick the competition Monday and open registration. Each stage of the week runs from here.",
+      body: "Create a tournament with a name and Monday. More options holds places, fee, venue cut, prizes, day plan, sponsors and series. Check the preview, then open registration.",
       page: "/organiser",
       target: link("/organiser/tournament"),
     },
@@ -148,7 +160,7 @@ const steps: Record<Role, Step[]> = {
     },
     {
       title: "Payments",
-      body: "Every fee, refund and credit. Prize money is worked out here, but you hand it over yourself.",
+      body: "Check the pot, venue cut, bar total and refund requests. Approve or decline requests here. Sponsor cash and multipliers add to prizes. Series pools roll over until the series ends. Hand over all money yourself.",
       page: "/organiser",
       target: link("/organiser/payments"),
     },
@@ -160,7 +172,7 @@ const steps: Record<Role, Step[]> = {
     },
     {
       title: "Ratings",
-      body: "Private ratings, updated after every frame. Only organisers see them. Open “How ratings work” for the full guide.",
+      body: "Private ratings, replayed from approved results. Only organisers see them. Byes and walkovers change no ratings. Open “How ratings work” for the full guide.",
       page: "/organiser",
       target: link("/organiser/ratings"),
     },

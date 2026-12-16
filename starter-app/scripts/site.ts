@@ -6,7 +6,7 @@ import { legalPages } from "./legal-pages.ts";
 import type { PublicNotice } from "../src/features/legal/legal-copy.ts";
 import type { Plugin } from "vite";
 
-// The four rounds of the tournament, from first to last.
+// The default four-round example, from first to last.
 const rounds = ["Qualifiers", "Quarter-finals", "Semi-finals", "Final"];
 
 // The round buttons shown on the page, each with its player count and race length.
@@ -17,7 +17,7 @@ const steps = rounds
     return (
       '<button type="button" data-detail="' +
       (16 >> i) +
-      " players · First to " +
+      " players in the default plan · First to " +
       wins +
       ' frames" aria-pressed="' +
       (i === 0) +
@@ -330,12 +330,12 @@ export function pages(
     [
       "/app/bracket",
       "Tournament bracket",
-      "Follow eight qualifying matches, four quarter-finals, two semi-finals and the final at Crinkly Waterfall. See live scores and approved results.",
+      "Follow the published tournament bracket at Crinkly Waterfall. See live scores, byes, sponsors and approved results.",
     ],
     [
       "/app/schedule",
       "Match schedule",
-      "Find qualifying times from Monday to Thursday and Friday championship fixtures at Crinkly Waterfall. All times are South African Standard Time.",
+      "Find the organiser's published qualifying and knockout dates and times at Crinkly Waterfall. All times are South African Standard Time.",
     ],
   ];
 
@@ -396,7 +396,7 @@ export function pages(
     [
       "# Crinkly Waterfall Pool Championship",
       "",
-      "> Fortnightly singles eight-ball at Crinkly Waterfall in Durban, South Africa. Times use SAST (UTC+2).",
+      "> Singles eight-ball at Crinkly Waterfall in Durban, South Africa. The organiser sets each tournament's places, fee and day plan. Times use SAST (UTC+2).",
       "",
       "## Championship",
       "",

@@ -104,7 +104,7 @@ export function notices(state: State, now: number): Notice[] {
       "Your place was freed",
       "Your first-round place on " +
         freed.date +
-        " has been released. Check your receipt for any refund request.",
+        " has been released. Open My entry to check your place and contact the organiser if you need help.",
     );
   for (const p of state.payments ?? []) {
     if (p.state === "Refund due" || p.state === "Refunded")

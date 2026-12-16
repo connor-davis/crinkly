@@ -334,7 +334,7 @@ export function apply(
       "Settle the last tournament first.",
     );
     // Only one tournament takes them. If a tournament that is still running already
-    // took them, this one starts without, so a R100 credit can never be used twice.
+    // took them, this one starts without, so an entry credit can never be used twice.
     const carry =
       last && !others.some((t) => t.carriedFrom === last.id) ? last : undefined;
     return {
@@ -809,7 +809,7 @@ export function apply(
     }
     s.confirmed = s.acknowledgements.length;
 
-    // Lock: all sixteen players must be confirmed. Open swap offers expire and play begins.
+    // Lock: every seated player must be confirmed. Open swap offers expire and play begins.
   } else if (a.kind === "lock") {
     requireState(
       admin &&
@@ -1406,8 +1406,8 @@ export function project(s: State, role: Role, uid: string): Desk {
     return { ...d, activity };
   }
   if (role === "staff") {
-    // Friday check-in is a new roll call. Qualifier staff must not receive
-    // a returning player's Friday attendance, even if they covered that qualifier.
+    // Knockout check-in is a new roll call. Qualifier staff must not receive
+    // a returning player's knockout attendance, even if they covered that qualifier.
     const first = roundSize(s.format, 0);
     const friday = s.current >= first;
     const arrivals = new Set(

@@ -29,7 +29,7 @@ export function DayCheckCard({
   return (
     <>
       {checks.map((c) => (
-        <Card className="settingPanel" key={c.date}>
+        <Card className="settingPanel" data-tour="day-before" key={c.date}>
           <h2>{c.reserve ? "Can you stand by?" : "Will you be there?"}</h2>
           <p>
             {dayName(c.date)} · {c.date}

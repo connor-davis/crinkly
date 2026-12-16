@@ -1,34 +1,34 @@
 [
   {
     "title": "The championship",
-    "lead": "Sixteen players, one table and four rounds of single elimination.",
+    "lead": "Singles eight-ball. The organiser sets the places, fee, prizes and day plan for each tournament.",
     "parts": [
       [
         "Competition week",
-        "The championship runs every two weeks. Up to 16 singles players enter. Monday to Thursday each have two qualifiers. The eight winners return on Friday for the quarter-finals, semi-finals and final."
+        "Check the published dates before entering. The default is 16 places, with qualifiers Monday to Thursday at 17:00 and 18:30, then knockouts on Friday. The organiser sets each round's days, times, tables and race length. Byes fill unused bracket places and follow draw order, never ratings."
       ],
       [
         "Entry fee",
-        "Pay R100 cash at the venue after confirming your place or at check-in. Keep your receipt. Open Receipts and winnings in Settings to check your fee and final awards. Collect prizes in person. Retained fees fund the prize pot."
+        "The organiser sets the fee and venue cut. The defaults are R100 and 0%. Pay at the venue after confirming your place or at check-in. The cut goes to the bar before the pot. Keep your receipt. Open Receipts and winnings for your fee and awards. Collect prizes in person."
       ],
       [
         "Prize split",
-        "The champion receives 70% rounded to the nearest R100, with halfway amounts rounded up. The runner-up receives the balance. With 16 retained fees, the R1,600 pot pays R1,100 and R500."
+        "The organiser sets a split for 1st–5th. The default is 70/30 for 1st and 2nd. Semi-final losers share the 3rd and 4th shares equally. Quarter-final losers share 5th. There is no play-off. Amounts round down to R10; the remainder goes to 1st. A walkover final keeps the split."
       ],
       [
-        "Rest week",
-        "There are no official matches or compulsory appearances during the rest week. If necessary, the organiser postpones a competition to preserve that break. A Saturday winner booking depends on venue availability."
+        "Sponsors and series",
+        "Sponsor logos, cash, items and pot multipliers appear before entry. The multiplier applies after the venue cut, then sponsor cash is added. Series weeks roll their whole prize pool over and pay once at the end. Standings use match wins, then frame difference. Ties share a place."
       ]
     ],
     "rows": [
-      ["Qualifiers", "Best of 3 · First to 2"],
-      ["Quarter-finals and semi-finals", "Best of 5 · First to 3"],
-      ["Final", "Best of 7 · First to 4"]
+      ["Default qualifiers", "Best of 3 · First to 2"],
+      ["Default quarter- and semi-finals", "Best of 5 · First to 3"],
+      ["Default final", "Best of 7 · First to 4"]
     ]
   },
   {
-    "title": "Registration & rest weeks",
-    "lead": "Apply during the rest week. All deadlines use Johannesburg time (SAST).",
+    "title": "Registration & confirmation",
+    "lead": "Apply in the week before the tournament Monday. All deadlines use Johannesburg time (SAST).",
     "parts": [
       [
         "Returning reserves",
@@ -36,11 +36,11 @@
       ],
       [
         "Choose your availability",
-        "Select every qualifying slot you can attend and confirm you can return on Friday. A poll vote alone does not reserve a place. The draw respects priority, availability and submission order before balancing opponents."
+        "Select every qualifying slot you can attend and confirm all knockout days. Check the fee, places, day plan, prizes, sponsors and any series before entering. A poll vote alone does not reserve a place. The draw respects priority, availability and submission order before balancing opponents."
       ],
       [
         "Confirm your offer",
-        "In My entry, confirm within 24 hours of the offer or by Sunday at 18:00, whichever comes first. Decline promptly if you cannot play. Declined and expired places go to the next compatible reserve. Remaining reserves have priority next time. Leaving the list ends that priority."
+        "In My entry, accept within 24 hours of the offer or by Sunday at 18:00, whichever comes first. Declined and expired places go to the next compatible reserve. Remaining reserves have priority next time. Leaving the list ends that priority. The day-before check is a separate answer."
       ]
     ],
     "rows": [
@@ -65,7 +65,7 @@
       ],
       [
         "Emergencies",
-        "Give a reason after Sunday 18:00. Both players must agree and the organiser must approve before either night starts at 17:00, even for an 18:30 slot. An earlier start, check-in or payment at the table can close the window sooner. An advance payment stays with its payer."
+        "Give a reason after Sunday 18:00. Both players must agree and the organiser must approve before the first qualifying start on either day. This is 17:00 in the default plan, even for an 18:30 slot. An earlier start, check-in or payment at the table can close the window sooner. An advance payment stays with its payer."
       ],
       [
         "Staff on duty",
@@ -76,7 +76,7 @@
   },
   {
     "title": "Qualifying nights",
-    "lead": "Play one best-of-three match. Win two frames to earn a place on Friday, subject to the match clock.",
+    "lead": "Win your qualifier to advance. The organiser sets the race; the default is first to two frames, subject to the clock.",
     "parts": [
       [
         "Your slot",
@@ -88,37 +88,37 @@
       ],
       [
         "After the match",
-        "Check the score with the official before leaving. Only an approved winner advances. A walkover awards no frames. If both players miss check-in, the organiser must review the vacancy."
+        "Check the score with the official before leaving. Only an approved winner advances. Ten minutes after check-in closes, the app settles a walkover if one player is present, or a vacancy if neither is present. Walkovers add no frames. The organiser can correct an error."
       ]
     ],
     "rows": [
-      ["Monday", "Q1 at 17:00 · Q2 at 18:30"],
-      ["Tuesday", "Q3 at 17:00 · Q4 at 18:30"],
-      ["Wednesday", "Q5 at 17:00 · Q6 at 18:30"],
-      ["Thursday", "Q7 at 17:00 · Q8 at 18:30"]
+      ["Default Monday", "17:00 and 18:30"],
+      ["Default Tuesday", "17:00 and 18:30"],
+      ["Default Wednesday", "17:00 and 18:30"],
+      ["Default Thursday", "17:00 and 18:30"]
     ]
   },
   {
-    "title": "Friday championship",
-    "lead": "Every qualifier winner must check in by 17:00 on Friday. There is no grace period and there are no replacements.",
+    "title": "Knockout rounds",
+    "lead": "Check in by each round's published start. Knockouts default to Friday. Reserves only replace first-round places.",
     "parts": [
       [
         "Knockout rounds",
-        "Quarter-finals and semi-finals are best of five, first to three. The final is best of seven, first to four. Stay available as you advance. Each match remains subject to the clock."
+        "The organiser sets the dates, times and races. The defaults are first to three in quarter- and semi-finals, then first to four in the final. Stay available as you advance. Each match remains subject to the clock. A knockout no-show gives a walkover; the fee stays in the pot."
       ],
       [
         "Prize presentation",
-        "Check the projected prizes before play and the confirmed amounts after Thursday check-in. When both finalists are eligible, the organiser confirms the winner and runner-up before the normal prize split. If only one finalist is eligible after review, the organiser may award the title by a 0–0 walkover and give that player the whole retained pot; there is no runner-up. If neither finalist is eligible, abandon the final with no title or prizes. When an event is abandoned, each paid attendee chooses a manual refund or a R100 credit with priority in the next competition. A no-show receives a refund without priority in the abandoned event. Competitive play stops by 22:40. All activities finish by 23:00."
+        "Check the cash and item prizes before play. A walkover final still uses the published split. An empty final has no title or prizes and opens the abandonment settlement. Series weeks pay no weekly prizes. Their pools and numbered item offers carry to the series finish. The organiser hands over all money and allocates shared item prizes."
       ]
     ],
     "rows": [
-      ["17:30 · QF1", "Q1 and Q4 winners"],
-      ["18:10 · QF2", "Q5 and Q8 winners"],
-      ["18:50 · QF3", "Q3 and Q2 winners"],
-      ["19:30 · QF4", "Q7 and Q6 winners"],
-      ["20:10 · SF1", "QF1 and QF2 winners"],
-      ["20:55 · SF2", "QF3 and QF4 winners"],
-      ["21:40 · Final", "SF1 and SF2 winners"]
+      ["Default Friday 17:30", "Quarter-final 1"],
+      ["Default Friday 18:10", "Quarter-final 2"],
+      ["Default Friday 18:50", "Quarter-final 3"],
+      ["Default Friday 19:30", "Quarter-final 4"],
+      ["Default Friday 20:10", "Semi-final 1"],
+      ["Default Friday 20:55", "Semi-final 2"],
+      ["Default Friday 21:40", "Final"]
     ]
   },
   {
@@ -127,7 +127,7 @@
     "parts": [
       [
         "Regulation",
-        "Allow up to 30 minutes for a qualifier or quarter-final, 35 for a semi-final and 50 for the final. Stop regulation at least ten minutes before the slot ends. Reserve five minutes for a tie and five for changeover."
+        "The organiser sets the minutes per match. Regulation uses the slot less ten minutes, capped at 30 minutes for qualifiers. Default knockout limits are 30, 35 and 50 minutes. Stop at least ten minutes before the slot ends. Reserve five minutes for a tie and five for changeover."
       ],
       [
         "At the buzzer",
@@ -139,7 +139,7 @@
       ],
       [
         "Suspension",
-        "If the lag is unresolved or an official interruption cannot fit the slot, suspend play and resume on an approved date. Never settle a prize match by chance or delay later fixtures. Play ends by 22:40 and all activities by 23:00."
+        "If the lag is unresolved or an official interruption cannot fit the slot, suspend play and resume on an approved date. Never settle a prize match by chance or delay later fixtures. Follow the published latest finish; the default final ends by 22:40. All activities finish by 23:00."
       ]
     ],
     "rows": []
@@ -192,29 +192,29 @@
   },
   {
     "title": "Punctuality & attendance",
-    "lead": "Tell the staff on duty if you are running late. Notice does not extend a deadline.",
+    "lead": "Answer the day-before check and arrive on time. Notice does not extend a deadline.",
     "parts": [
       [
-        "One player present",
-        "If only one player checks in by the deadline, that player advances by walkover at 0–0. No frames are awarded."
+        "Day-before check",
+        "At noon the day before play, entrants and reserves get a check in Alerts and My entry. Answer by the organiser's deadline, 20:00 by default. Optional phone notifications need permission in Alerts. A first-round no or missing answer frees the place for a compatible confirmed reserve, in reserve order."
       ],
       [
-        "Both players absent",
-        "When both feeder places are vacant, or the lone player misses Friday check-in, the organiser reviews attendance, records a reason and confirms an empty match. Carry the vacancy into the next round. When the next opponent is known, the organiser may approve a bye for the next eligible player who is present. Never invent frames or change ratings for an absence, vacancy or bye."
+        "Reserves and automatic decisions",
+        "Staff mark reserves here at the venue. After the first-round arrival cutoff, a reserve here and available that day can take an absent player's place. Ten minutes after check-in closes, one player present advances at 0–0; neither present leaves a vacancy. Empty feeders carry forward; a present lone opponent gets a bye. No frames or rating changes are added."
       ],
       [
         "Withdrawals and refunds",
-        "If the event is abandoned, each paid attendee chooses either a manual refund or a R100 credit with priority in the next competition. A no-show receives a refund without priority in the abandoned event. All refunds are handled manually."
+        "For a paid first-round place, tap I can't make it before the day-before deadline to request a refund. The organiser approves or declines it and pays by hand. Without notice in time, the bar keeps the fee. Unpaid no-shows owe nothing. On abandonment, paid attendees choose a refund or credit worth what they paid, with next-event priority. Other held payments are refunded without priority. Fees already kept by the bar stay there."
       ],
       [
-        "Missed matches",
-        "An unpaid no-show owes no fee. Every confirmed qualifier no-show and every Friday no-show receives a private, correctable warning visible only to that player and the organisers. A warning never causes an automatic ban. No Friday replacements are allowed."
+        "Credits and warnings",
+        "A credit covers a later entry only if it is at least that tournament's fee. Ask the organiser about any balance. Confirmed first-round and knockout no-shows receive private, correctable warnings. Only that player and the organisers see them. A warning never causes an automatic ban. The organiser can review automatic decisions."
       ]
     ],
     "rows": [
       ["17:00 qualifier", "Check in by 17:30"],
       ["18:30 qualifier", "Check in by 19:00"],
-      ["All Friday players", "Check in by 17:00 sharp"]
+      ["Knockout players", "Check in by the round's start"]
     ]
   }
 ]

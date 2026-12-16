@@ -29,17 +29,21 @@ export function legalCopy(
     ],
     [
       "Entering and playing",
-      "We use the details you enter to arrange the draw. To compete, supply a public name, availability, Friday commitment and age confirmation. You can use a nickname. Without these details we cannot offer you a place. Officials record attendance, results, frame margins, incidents and R100 cash receipts or refunds. We do not ask for card details. Other players may report incidents or request swaps involving you. Attendance warnings are private to you and the organisers, can be corrected, and never cause an automatic ban.",
+      "We use the details you enter to arrange the draw. To compete, supply a public name, availability, knockout-day commitment and age confirmation. You can use a nickname. Without these details we cannot offer you a place. We record day-before answers and reserve check-ins. Officials record attendance, results, frame margins, incidents and entry-fee receipts or refunds. We do not ask for card details. Other players may report incidents or request swaps involving you. Attendance warnings are private to you and the organisers, can be corrected, and never cause an automatic ban.",
     ],
     [
       "Who sees your information",
       ownerTrial
         ? "Only the nominated organiser can access this test tournament. Its records stay separate from future competitions. The sign-in page and setup status are public. Use fictional players, fees and incidents only."
-        : "Anyone can see public names, match times, scores and results in the bracket and schedule. These pages may appear in searches. Members see the Top 10 by tournament wins and the total prize pot. Staff see the information needed to run each night. Organisers can review private ratings, requests, incidents, receipts and audit records. Swap partners see the proposed exchange and decision.",
+        : "Anyone can see public names, match times, scores, results, sponsors, prize pools and series standings. These pages may appear in searches. Members see the Top 10 by tournament wins. Staff see the information needed to run each night. Organisers can review private ratings, requests, incidents, receipts and audit records. Swap partners see the proposed exchange and decision.",
     ],
     [
       "Fair draws and human review",
-      "We process entries to provide the competition you request, run a fair draw, keep accounts secure and resolve disputes. Private ratings use eligible frames and help balance opponents after priority and availability checks. An organiser approves the draw and rating review. An organiser or a staff member on duty can approve a played result. Ask for a human review if a record or decision looks wrong. Absences, vacancies and byes do not change ratings.",
+      "We process entries to provide the competition you request, run a fair draw, keep accounts secure and resolve disputes. Private ratings use eligible frames and help balance opponents after priority and availability checks. An organiser approves the draw and rating review. An organiser or a staff member on duty can approve a played result. The app releases unanswered first-round places, seats reserves and settles absences automatically after the published deadlines. Ask for a human review if a record or decision looks wrong. Absences, vacancies and byes do not change ratings.",
+    ],
+    [
+      "Alerts and optional notifications",
+      "Alerts keeps up to 100 private inbox messages for your account. Each holds a title, body, app link, time and read status. They cover day-before checks, reserve places, refunds and series prizes. If you allow phone notifications, we store up to five device push subscriptions. Each holds a delivery endpoint, encryption keys and creation time. Your account and the organiser's service can read these private subscriptions. It sends through your browser's push provider. You can turn notifications off in your browser or phone settings. Account removal deletes your saved subscriptions and inbox messages. Signing out alone does not delete them.",
     ],
     [
       "Optional WhatsApp group",
@@ -65,7 +69,7 @@ export function legalCopy(
     ],
     [
       "Make a request",
-      "Contact the organiser by email or in writing at the address above. Include the account or tournament and what you would like changed. We may check your identity and will explain the outcome. Never send a password. You can edit your profile or remove a photo under My account.",
+      "Contact the organiser by email or in writing at the address above. Include the account or tournament and what you would like changed. We may check your identity and will explain the outcome. Never send a password. You can edit your profile, remove a photo or ask to remove your details under My account. An organiser reviews removal requests.",
     ],
   ];
 
@@ -83,15 +87,19 @@ export function legalCopy(
     ],
     [
       "Entry and play",
-      "An application is subject to availability, the approved draw and confirmation. A reserve place does not guarantee play. Check the schedule and the playing rules for deadlines, check-in, forfeits, scoring and Friday progression. All times use Johannesburg local time.",
+      "An application is subject to availability, the approved draw and confirmation. A reserve place does not guarantee play. The organiser sets each tournament's places, dates, times and race lengths. Check the schedule and playing rules before entering. Answer the day-before check by the published deadline, 20:00 by default. Unanswered first-round places can pass to reserves. All times use Johannesburg local time.",
     ],
     [
       "Cash, refunds and prizes",
-      "The entry fee is R100 in cash. A verified prepayment counts once. A replaced withdrawal or cancellation before play qualifies for a refund. Other confirmed fees are retained, with exceptions referred for review. If an event is abandoned, paid attendees choose a manual refund or a R100 credit with priority in the next competition; no-shows receive refunds without priority in that event. Prize projections depend on retained entries. Refunds, credits and payouts are manual.",
+      "The organiser sets the entry fee, venue cut and prize split; defaults are R100, 0% and 70/30. A verified prepayment counts once. For a paid first-round place, I can't make it before the day-before deadline requests a refund. The organiser approves or declines it. Without notice in time, the bar keeps the fee. Unpaid no-shows owe nothing. A cancellation before play refunds held fees. On abandonment, paid attendees choose a refund or credit worth what they paid, with next-event priority. Other held fees are refunded without priority; fees already kept by the bar stay there. A credit must cover the later entry fee. Refunds and payouts are manual.",
+    ],
+    [
+      "Prizes, sponsors and series",
+      "The published split can cover 1st–5th. Semi-final losers share the 3rd and 4th shares; quarter-final losers share 5th. Amounts round down to R10 and the remainder goes to 1st. A walkover final keeps the split; an empty final pays no prizes. Sponsor multipliers apply after the venue cut, then sponsor cash is added. Item offers show the item, count and place. Series weeks roll over their prize pools and numbered item offers, with one payout at the end. Standings use wins, then frame difference; ties share. Byes and walkovers count as wins without frames. The organiser allocates shared items and series-wide offers by hand.",
     ],
     [
       "Corrections and disputes",
-      "A provisional score can change. Raise errors promptly with the official at the table. Organisers review outstanding incidents and disputed payments before completing the event. If an event is abandoned, paid attendees choose a manual refund or a R100 credit with priority in the next competition. No-shows receive refunds without priority in that abandoned event. Attendance warnings are private, correctable and never create an automatic ban. Absences, vacancies and byes do not change ratings.",
+      "A provisional score can change. Raise errors promptly with the official at the table. Organisers review outstanding incidents and disputed payments before completing the event. Walkovers, vacancies and byes settle automatically ten minutes after check-in closes. An organiser can correct them. Attendance warnings are private, correctable and never create an automatic ban. Absences, vacancies and byes do not change ratings.",
     ],
   ];
 

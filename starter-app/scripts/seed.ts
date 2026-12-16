@@ -59,9 +59,9 @@ for (const role of roles) {
   // Adds a demo summary for this role, if one is not there yet.
   const path = role === "player" ? "/entries/" + uid : "/views/" + role;
   const info = {
-    player: "Thabo M. · QF1 · Check in by 17:00 on Friday",
+    player: "Thabo M. · QF1 · Check in by 17:30 on Friday",
     staff:
-      "Table 1 · Friday check-in opens before 17:00. Confirm all eight players.",
+      "Table 1 · Check in by each round's start. Follow the next match button.",
     organiser: "16 confirmed entrants · 4 waiting · 8 qualifiers complete",
   };
   if (!(await db.doc(base + path).get()).exists)

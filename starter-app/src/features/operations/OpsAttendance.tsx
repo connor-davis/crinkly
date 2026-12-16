@@ -41,7 +41,7 @@ export function Attendance({ d, send }: Props) {
           {real.length
             ? m[real[0]] + " has no opponent. "
             : "Nobody is playing this match. "}
-          It settles by itself after check-in closes. Nothing to do.
+          It settles by itself ten minutes after check-in closes. Nothing to do.
         </p>
       );
     if (!real.every((side) => d.attendance[m[side]])) return null;

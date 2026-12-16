@@ -123,7 +123,7 @@ export function Table({
             {m.empty?.length
               ? "One place is empty."
               : "Nobody has arrived yet."}{" "}
-            This match settles by itself a few minutes after check-in closes.
+            This match settles by itself ten minutes after check-in closes.
             Nothing to do.
           </p>
         ) : null

@@ -20,7 +20,7 @@ export function upcomingMonday(now = Date.now()) {
 // Builds the labels shown for a week: the five days, the date range and the timetable.
 // With no Monday given, it uses the upcoming one and marks the week as not scheduled.
 export function weekDates(monday?: string, format?: Format) {
-  // A week with a set Monday is scheduled. Otherwise it is a rest week.
+  // A tournament with a set Monday is scheduled. Otherwise its dates are not announced.
   const scheduled = !!monday;
   monday ??= upcomingMonday();
   const c = calendar(monday, format);
@@ -66,7 +66,7 @@ export function weekDates(monday?: string, format?: Format) {
     dates,
     scheduled,
     range,
-    // The timetable. A rest week shows fixed wording, a scheduled week shows real times.
+    // Registration uses the week before the tournament Monday; without dates show its usual windows.
     restWeek: !scheduled
       ? [
           ["Mon 12:00 – Tue 20:00", "Returning reserve priority"],

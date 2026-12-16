@@ -253,9 +253,7 @@ export function FinalReview({ d, send }: Props) {
               ? "Abandon the competition with no title or prizes. Record manual refunds for paid no-shows. Paid attendees choose a manual refund or an R" +
                 formatOf(d).fee +
                 " entry credit with next-event priority."
-              : "Award the title and the full R" +
-                d.pot +
-                " retained pot by a 0–0 walkover. There is no runner-up."}{" "}
+              : "Award the title by a 0–0 walkover. The published prize split still applies."}{" "}
             No final frames or rating changes are recorded.
           </p>
         )}

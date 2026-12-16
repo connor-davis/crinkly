@@ -267,7 +267,7 @@ export function Championship() {
                 <div className="coverCopy">
                   <span>
                     <CalendarDays size={16} />
-                    {scheduled ? range : "Monday – Friday"}
+                    {scheduled ? range : "Dates to be announced"}
                   </span>
                   <h1>
                     Pool

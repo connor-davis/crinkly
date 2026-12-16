@@ -998,7 +998,7 @@ test("account verification, profile and role management", async ({
   await page.getByRole("button", { name: "Join championship" }).click();
   const guide = page.getByRole("dialog");
   await expect(guide.getByText("Welcome to Crinkly")).toBeVisible();
-  await expect(guide.getByText("Step 1 of 11")).toBeVisible();
+  await expect(guide.getByText("Step 1 of 13")).toBeVisible();
   await guide.getByText("Skip tour").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByLabel("Display name").fill("Test User");
@@ -1192,7 +1192,10 @@ test("marketing and rulebook agree on the format, entry and timing", async ({
   );
   const html = await home.text();
   expect(html).toContain("application/ld+json");
-  expect(html).toContain("Sixteen players");
+  expect(html).toContain("default 16 places and races");
+  expect(html).toContain(
+    "The organiser sets each tournament's places, dates, fee and prizes.",
+  );
   expect(html).not.toContain("@" + "@ORIGIN");
   await page.goto("/");
   await fits(page);
@@ -1221,7 +1224,7 @@ test("marketing and rulebook agree on the format, entry and timing", async ({
 
   // The questions open and close with the keyboard.
   const questions = page.locator("#questions [data-slot=accordion-trigger]");
-  await expect(questions).toHaveCount(4);
+  await expect(questions).toHaveCount(6);
   await questions.first().focus();
   await page.keyboard.press("ArrowDown");
   await expect(questions.nth(1)).toBeFocused();
@@ -1237,9 +1240,7 @@ test("marketing and rulebook agree on the format, entry and timing", async ({
   await quickSignIn(page, "Player");
   await expect(page.locator("main")).toBeVisible();
   await page.goto("/rules?page=5");
-  await expect(page.locator(".bookReader h2")).toHaveText(
-    "Friday championship",
-  );
+  await expect(page.locator(".bookReader h2")).toHaveText("Knockout rounds");
   await expect(page).toHaveURL(/\/app\/rules/);
 });
 
@@ -1458,7 +1459,7 @@ test("nine rulebook pages, one scrolling region and fixed page chrome", async ({
   await expect(reader.locator("h2")).toHaveText("House playing rules");
   await page.setViewportSize({ width: 1440, height: 840 });
   await page.locator(".bookIndex a").nth(4).click();
-  await expect(reader.locator("h2")).toHaveText("Friday championship");
+  await expect(reader.locator("h2")).toHaveText("Knockout rounds");
   await expect(reader).toContainText("21:40");
 });
 

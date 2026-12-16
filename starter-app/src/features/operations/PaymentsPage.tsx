@@ -8,19 +8,23 @@ import { Label } from "../../components/ui/label";
 import { publicBoard } from "../../app/sessionContext";
 import { Facts, OptionField, Panel } from "./WorkspaceParts";
 
-// The fee scenarios and the result each one gives. Only the exception needs a person to decide.
+// Example fee scenarios. Refund requests need an organiser's decision.
 const feeCases = [
   {
     value: "replacement",
-    label: "Replaced withdrawal",
-    result: "Refund eligible",
+    label: "First-round notice before the day-before deadline",
+    result: "Refund request needs approval",
   },
   {
     value: "cancelled",
     label: "Cancellation before play",
-    result: "Refund eligible",
+    result: "Held fees refunded by hand",
   },
-  { value: "retained", label: "Other confirmed fee", result: "Retain the fee" },
+  {
+    value: "retained",
+    label: "First-round no-show without notice in time",
+    result: "Kept by the bar",
+  },
   {
     value: "exception",
     label: "Exception or disputed payment",
@@ -70,7 +74,7 @@ export function Payments() {
               ? "Enter a positive amount with up to two decimal places."
               : scenario === "exception"
                 ? "Resolve the exception before deciding on a refund."
-                : "Example refund " +
+                : "Example refund if approved or due: " +
                   rand.format(scenario === "retained" ? 0 : fee)}
           </p>
         </div>
@@ -78,14 +82,16 @@ export function Payments() {
       <Panel title="Reconciliation">
         <Facts
           items={[
-            ["Refund", "Replaced withdrawal or cancellation before play"],
-            ["Retain", "Other confirmed fees"],
+            ["Request", "In-time first-round cancellation; organiser decides"],
+            ["Refund", "Held fees after cancellation before play"],
+            ["Bar", "First-round no-show without notice in time"],
             ["Exception", "Manual organiser review"],
           ]}
         />
         <p>
           Check the committed receipt and event balance before retrying a
-          payment. Refunds and payouts require manual handling.
+          payment. A knockout no-show keeps the fee in the pot. Refunds and
+          payouts require manual handling.
         </p>
         <Button asChild variant="outline" className="ws-related">
           <Link to="/organiser/audit">

@@ -395,7 +395,7 @@ export function PrizeChart({
           <svg
             viewBox="0 0 120 120"
             role="img"
-            aria-label={`${example ? "Full field example" : "Current pot"} ${rand(pot)}. Champion ${rand(champion)}. ${walkover ? "No runner-up." : "Runner-up " + rand(runnerUp) + "."}`}
+            aria-label={`${example ? "Full field example" : "Current pot"} ${rand(pot)}. Champion ${rand(champion)}. Runner-up share ${rand(runnerUp)}.`}
           >
             <circle
               cx="60"
@@ -462,7 +462,7 @@ export function PrizeChart({
       </div>
       <p>
         {walkover
-          ? "The champion receives the full retained pot. There is no runner-up."
+          ? "A final walkover keeps the published prize split. Check confirmed awards with the organiser."
           : example
             ? "Example with " +
               format.places +

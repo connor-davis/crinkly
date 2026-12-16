@@ -548,7 +548,11 @@ test("match desk follows the first break, lag, overnight hold and Friday arrival
   await expect(outcome).toBeDisabled();
   await clock(page, c.knockouts[6].at);
   await choose(page, "Eligible finalists present", /^Only .* present$/);
-  await expect(page.getByText(/full R100 retained pot/)).toBeVisible();
+  await expect(
+    page.getByText("The published prize split still applies.", {
+      exact: false,
+    }),
+  ).toBeVisible();
   await expect(button("Approve final walkover")).toBeDisabled();
   await page
     .getByLabel("Final review reason")
