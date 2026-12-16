@@ -740,9 +740,10 @@ export function operationsView(
       state: p.state,
       ...(p.credit && { source: "Credit" as const }),
     }));
-    result.creditBalances = (s.credits ?? []).map(({ name, week }) => ({
+    result.creditBalances = (s.credits ?? []).map(({ name, week, amount }) => ({
       name,
       week,
+      amount,
     }));
   }
 
@@ -763,8 +764,11 @@ export function operationsView(
   if (role === "player") {
     const left = s.seats.indexOf(uid);
     result.myPaid = s.paid.includes(player(s, uid)?.name);
-    if (s.credits?.some((credit) => credit.player === uid))
+    const credit = s.credits?.find((credit) => credit.player === uid);
+    if (credit) {
       result.myCredit = true;
+      result.myCreditAmount = credit.amount;
+    }
     const settlement = s.payments?.find(
       (payment) => payment.player === uid && payment.settlement,
     );

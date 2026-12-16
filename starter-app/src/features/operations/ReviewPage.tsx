@@ -31,7 +31,7 @@ const reviewCases = [
     checks: [
       "Both absences verified after the arrival deadline",
       "Slot remains vacant while under review",
-      "Friday roster checked for the no-replacement rule",
+      "Knockout-day roster checked for the no-replacement rule",
     ],
   },
   {

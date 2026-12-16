@@ -329,9 +329,9 @@ export function Ledger({ d, send }: Props) {
       {!!d.creditBalances?.length && (
         <Panel title="Outstanding entry credit">
           <Rows
-            items={d.creditBalances.map(({ name, week }) => [
+            items={d.creditBalances.map(({ name, week, amount }) => [
               name,
-              "R" + format.fee + " · issued " + week,
+              "R" + amount + " · issued " + week,
             ])}
           />
         </Panel>
@@ -396,12 +396,15 @@ export function PlayerSettlement({ d, send }: Props) {
   const [choice, choose] = useState("");
   const state = d.mySettlement;
   const fee = "R" + formatOf(d).fee;
+  const credit = "R" + (d.myCreditAmount ?? formatOf(d).fee);
   if (!state && !d.myCredit) return null;
 
   return (
     <Panel
       title={
-        state ? "Your " + fee + " entry fee" : "Your " + fee + " entry credit"
+        state
+          ? "Your " + fee + " entry fee"
+          : "Your " + credit + " entry credit"
       }
     >
       {state === "Choose" ? (
@@ -438,8 +441,10 @@ export function PlayerSettlement({ d, send }: Props) {
       ) : null}
       {d.myCredit && (
         <p>
-          Your {fee} credit applies when you check in for a future qualifier and
-          stays available until you use it.{" "}
+          Your {credit} credit applies when you check in for a future qualifier
+          and stays available until you use it.{" "}
+          {(d.myCreditAmount ?? Infinity) < formatOf(d).fee &&
+            "It is smaller than the entry fee, so ask the organiser to return it by hand. "}
           {state === "Credit" &&
             "You have priority registration for the next competition."}
         </p>

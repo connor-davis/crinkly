@@ -361,9 +361,11 @@ export const deskView = z.object({
     .enum(["Choose", "Refund due", "Refunded", "Credit"])
     .optional(),
   myCredit: z.boolean().optional(),
+  // What the player's entry credit is worth in rand.
+  myCreditAmount: z.int().optional(),
   creditArrivals: z.array(z.string()).optional(),
   creditBalances: z
-    .array(z.object({ name: z.string(), week: z.iso.date() }))
+    .array(z.object({ name: z.string(), week: z.iso.date(), amount: z.int() }))
     .optional(),
   choices: z
     .array(z.object({ seat: z.number(), label: z.string() }))

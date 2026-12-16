@@ -59,7 +59,7 @@ export function Workspace({ path, uid, matches }: WorkspaceProps) {
             <section className="ws-panel ws-registration">
               <Registration key={uid} uid={uid} />
             </section>
-            <Panel title="Rest-week schedule">
+            <Panel title="Registration schedule">
               <Facts
                 items={[
                   ["Returning reserves", "Monday 12:00 to Tuesday 20:00"],
@@ -70,8 +70,8 @@ export function Workspace({ path, uid, matches }: WorkspaceProps) {
                 ]}
               />
               <p>
-                Choose at least one qualifying slot and confirm availability for
-                Friday by 17:00.
+                Choose at least one qualifying slot and confirm you can check in
+                on the knockout day.
               </p>
             </Panel>
           </div>

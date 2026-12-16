@@ -13,6 +13,7 @@ import { z } from "zod";
 import { db, useRecord } from "../../app/firebase";
 import { Button } from "../../components/ui/button";
 import { calendar } from "../../domain/calendar";
+import { dayName } from "../../domain/format";
 
 // Checks the registration window from the server before the form opens.
 const windowSchema = z.object({
@@ -146,7 +147,8 @@ export function Registration({ uid }: { uid: string }) {
               checked={friday}
               onCheckedChange={(value) => setFriday(value === true)}
             />
-            I can check in on Friday by 17:00
+            I can check in on {dayName(c.format.rounds[1].date)} by{" "}
+            {c.format.rounds[1].start}
           </Label>
           <Button
             className="mt-4 w-full"

@@ -110,8 +110,12 @@ export function Entry({
               {d.myPaid
                 ? "Entry fee received"
                 : d.myCredit
-                  ? "Your " + fee + " credit will apply at qualifier check-in"
-                  : fee + " cash due before check-in"}
+                  ? "Your R" +
+                    (d.myCreditAmount ?? format.fee) +
+                    " credit will apply at qualifier check-in"
+                  : format.fee
+                    ? fee + " cash due before check-in"
+                    : "Free entry. Just check in."}
             </p>
             <Link className="textLink" to="/player/fixtures">
               My fixtures <ChevronRight size={16} />

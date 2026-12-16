@@ -489,21 +489,21 @@ test("match desk follows the first break, lag, overnight hold and Friday arrival
 
   // The Friday check-in buttons switch from present to absent at the Friday boundary.
   const bye = page.locator(".caseReview");
-  const present = bye.getByRole("button", { name: /Check in / });
+  const present = bye.getByRole("button", { name: /check in /i });
   const missing = bye.getByRole("button", { name: /Mark .* absent/ });
   await clock(page, c.knockouts[0].arrival);
   await expect(present).toBeEnabled();
   await expect(missing).toBeDisabled();
-  await expect(button("Check in").first()).toBeEnabled();
+  await expect(button(/check in /i).first()).toBeEnabled();
   await expect(absent).toBeDisabled();
   await clock(page, c.knockouts[0].arrival + 1);
   await expect(present).toBeEnabled();
   await expect(missing).toBeEnabled();
-  await expect(button("Check in").first()).toBeEnabled();
+  await expect(button(/check in /i).first()).toBeEnabled();
   await expect(absent).toBeEnabled();
   await clock(page, c.knockouts[0].arrival + autoSettleGrace + 1);
   await expect(present).toBeDisabled();
-  await expect(button("Check in").first()).toBeDisabled();
+  await expect(button(/check in /i).first()).toBeDisabled();
   await fits(page);
 
   // Replay the exceptional branches independently of the previous Friday.

@@ -97,8 +97,12 @@ export function Operations({
                 {d.myPaid
                   ? "R" + formatOf(d).fee + " entry fee received"
                   : d.myCredit
-                    ? "R" + formatOf(d).fee + " entry credit available"
-                    : "R" + formatOf(d).fee + " cash entry"}
+                    ? "R" +
+                      (d.myCreditAmount ?? formatOf(d).fee) +
+                      " entry credit available"
+                    : formatOf(d).fee
+                      ? "R" + formatOf(d).fee + " cash entry"
+                      : "Free entry"}
               </p>
             )}
             <Link to="/player/receipts" className="textLink">

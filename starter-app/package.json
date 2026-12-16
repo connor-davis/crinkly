@@ -8,6 +8,7 @@
     "local": "firebase emulators:exec --project demo-crinkly --only firestore,auth \"npm run seed && npm run dev\"",
     "check": "npm run check:routes && npm run check:calendar && npm run check:worker:browser && npm run check:journeys",
     "check:worker:browser": "firebase emulators:exec --config firebase.test.json --project demo-crinkly-test --only firestore,auth \"npm run seed -- --test && playwright test --config e2e/worker.config.ts\"",
+    "check:ux": "firebase emulators:exec --config firebase.test.json --project demo-crinkly-test --only firestore,auth \"npm run seed -- --test && playwright test --config e2e/ux.config.ts\"",
     "check:calendar": "firebase emulators:exec --config firebase.test.json --project demo-crinkly-test --only firestore,auth \"npm run seed -- --test && playwright test --config e2e/calendar.config.ts\"",
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",

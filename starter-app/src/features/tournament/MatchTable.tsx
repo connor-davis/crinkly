@@ -96,6 +96,13 @@ export function Table({
   const finished = m.advance || Math.max(m.x, m.y) === race(format, m.id);
   const active = d.attendance[m.a] && d.attendance[m.b];
 
+  // A free tournament counts everyone as paid. The next player to check in is the first one not yet recorded.
+  const free = format.fee === 0;
+  const paid = (side: "a" | "b") => free || d.paid.includes(m[side]);
+  const next = (["a", "b"] as const).find(
+    (side) => d.attendance[m[side]] === undefined && !m.empty?.includes(side),
+  );
+
   // Only one branch below is shown at a time, based on the match state.
   return (
     <>
@@ -112,7 +119,13 @@ export function Table({
         admin && m.id !== "Final" ? (
           <VacancyReview key={m.id} d={d} send={send} />
         ) : !admin ? (
-          <p role="alert">Play paused · Waiting for organiser review.</p>
+          <p role="status">
+            {m.empty?.length
+              ? "One place is empty."
+              : "Nobody has arrived yet."}{" "}
+            This match settles by itself a few minutes after check-in closes.
+            Nothing to do.
+          </p>
         ) : null
       ) : m.hold === "Lag in progress" ? (
         <>
@@ -211,52 +224,56 @@ export function Table({
         <>
           <p>
             {d.current < roundSize(format, 0)
-              ? "Collect " +
-                fee +
-                " once per entrant. Check in by 30 minutes after the scheduled start."
+              ? free
+                ? "Check each player in. Entry is free."
+                : "Take " +
+                  fee +
+                  " cash from each player, then check them in. Check-in closes 30 minutes after the start."
               : m.day +
                 " check-in by " +
                 format.rounds[roundOf(format, d.current)].start +
-                ". No grace period or replacements."}
+                ". Late players cannot be replaced."}
           </p>
           {timed && <p role="status">{arrival.label}</p>}
           {(["a", "b"] as const).map((side) => (
             <div className="checkLine" key={side}>
               <strong>{m[side]}</strong>
-              {d.paid.includes(m[side]) ? (
-                <span>{fee} paid</span>
-              ) : d.attendance[m[side]] === false ? (
-                <span>Unpaid</span>
-              ) : d.creditArrivals?.includes(m[side]) ? (
-                <span>{fee} entry credit</span>
-              ) : (
-                <Button
-                  disabled={!arrival.canArrive}
-                  onClick={() => send({ kind: "cash", side })}
-                >
-                  Record {fee} cash
-                </Button>
-              )}
-              {d.attendance[m[side]] ? (
-                <span>
-                  <Check size={16} /> Present
-                </span>
-              ) : d.attendance[m[side]] === false ? (
-                <span>Absent</span>
-              ) : (
-                <>
+              <span>
+                {m.empty?.includes(side) ? (
+                  "Empty place"
+                ) : d.attendance[m[side]] ? (
+                  <>
+                    <Check size={16} /> Here
+                  </>
+                ) : d.attendance[m[side]] === false ? (
+                  "Absent"
+                ) : paid(side) ? (
+                  free ? (
+                    "Free entry"
+                  ) : (
+                    fee + " paid"
+                  )
+                ) : d.creditArrivals?.includes(m[side]) ? (
+                  "Entry credit"
+                ) : (
+                  fee + " due"
+                )}
+              </span>
+              {admin &&
+                !m.empty?.includes(side) &&
+                !paid(side) &&
+                d.attendance[m[side]] === undefined && (
                   <Button
-                    disabled={
-                      !arrival.canArrive ||
-                      (!d.paid.includes(m[side]) &&
-                        !d.creditArrivals?.includes(m[side]))
-                    }
-                    onClick={() => send({ kind: "check", side, present: true })}
+                    variant="outline"
+                    disabled={!arrival.canArrive}
+                    onClick={() => send({ kind: "cash", side })}
                   >
-                    {d.creditArrivals?.includes(m[side])
-                      ? "Apply credit and check in"
-                      : "Check in"}
+                    Record {fee} cash
                   </Button>
+                )}
+              {(admin || !timed) &&
+                !m.empty?.includes(side) &&
+                d.attendance[m[side]] === undefined && (
                   <Button
                     variant="outline"
                     disabled={!arrival.canMarkAbsent}
@@ -266,12 +283,37 @@ export function Table({
                   >
                     Absent
                   </Button>
-                </>
-              )}
+                )}
             </div>
           ))}
+          {next && (
+            <Button
+              className="min-h-12 w-full"
+              disabled={!arrival.canArrive}
+              onClick={() =>
+                paid(next) || d.creditArrivals?.includes(m[next])
+                  ? send({ kind: "check", side: next, present: true })
+                  : send({
+                      kind: "attendance",
+                      fixture: d.current,
+                      side: next,
+                      present: true,
+                      cashReceived: true,
+                    })
+              }
+            >
+              {d.creditArrivals?.includes(m[next])
+                ? "Apply credit and check in " + m[next]
+                : paid(next)
+                  ? "Check in " + m[next]
+                  : "Take " + fee + " cash and check in " + m[next]}
+            </Button>
+          )}
           {d.attendance[m.a] === false && d.attendance[m.b] === false && (
-            <p role="alert">Vacant slot. Suspend play for organiser review.</p>
+            <p role="status">
+              Nobody is here. The match settles by itself, so there is nothing
+              to do.
+            </p>
           )}
         </>
       ) : !d.clock ? (

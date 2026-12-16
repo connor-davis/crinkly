@@ -1,7 +1,9 @@
 // The staff arrival list: check-in, cash for entry and absence marking for each match.
 
-import { useState } from "react";
+import { useContext, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { Button } from "../../components/ui/button";
+import { session } from "../../app/sessionContext";
 import { arrivalStatus, useMatchTime } from "../matches/matchTime";
 import { roundSize, moment } from "../../domain/format";
 import { formatOf, Panel, type Props } from "./OpsShared";
@@ -10,6 +12,7 @@ import { formatOf, Panel, type Props } from "./OpsShared";
 // It stays closed until the draw is locked.
 export function Attendance({ d, send }: Props) {
   const [confirming, select] = useState<number>();
+  const { role } = useContext(session);
   const format = formatOf(d);
   const fee = "R" + format.fee;
   const now = useMatchTime(d.monday, false, format);
@@ -26,6 +29,32 @@ export function Attendance({ d, send }: Props) {
   const first = roundSize(format, 0);
   const friday = d.current >= first;
   const start = friday ? first : 0;
+
+  // Plain words for what happens next with one match. The worker settles empty places by itself.
+  const note = (m: (typeof d.fixtures)[number], pos: number) => {
+    const real = (["a", "b"] as const).filter(
+      (side) => !m.empty?.includes(side),
+    );
+    if (real.length < 2)
+      return (
+        <p role="status">
+          {real.length
+            ? m[real[0]] + " has no opponent. "
+            : "Nobody is playing this match. "}
+          It settles by itself after check-in closes. Nothing to do.
+        </p>
+      );
+    if (!real.every((side) => d.attendance[m[side]])) return null;
+    return pos === d.current ? (
+      <Button asChild className="min-h-12 w-full">
+        <Link to={role === "staff" ? "/staff/table" : "/organiser/tournament"}>
+          Start the match
+        </Link>
+      </Button>
+    ) : (
+      <p role="status">Both here. Waiting for the match before.</p>
+    );
+  };
 
   return (
     <>
@@ -69,6 +98,7 @@ export function Attendance({ d, send }: Props) {
           return (
             <Panel key={m.id} title={m.id + " · " + m.day + " " + m.time}>
               <small>{checkIn.label}</small>
+              {note(m, pos)}
               {(["a", "b"] as const).map((side) => {
                 const seat = pos * 2 + (side === "b" ? 1 : 0);
                 const name = m[side];

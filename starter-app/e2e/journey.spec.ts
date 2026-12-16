@@ -518,7 +518,7 @@ async function tournament(page: Page, browser: Browser) {
     if (index < 10 && id !== "Q4")
       for (let i = 0; i < 2; i++) {
         if (index < 6) await button("Record R100 cash").click();
-        await button("Check in").click();
+        await button(/^Check in /).click();
       }
 
     // Starts the first break for this match.

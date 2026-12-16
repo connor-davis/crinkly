@@ -1117,7 +1117,23 @@ export async function processRequest(
         skipStandby: "Reserve cannot stand by",
         reserveHere: "Reserve checked in",
         dayCheck: "Day-before places checked",
-        autoSettle: "Arrival cutoff checked",
+        autoSettle: (() => {
+          const m =
+            a.kind === "autoSettle"
+              ? after.fixtures.find((f) => f.id === a.fixture)
+              : undefined;
+          const name = m?.advance ? m[m.advance] : "";
+          return (
+            "Settled automatically · " +
+            (m?.outcome === "Vacancy"
+              ? "nobody arrived, the place is carried on"
+              : m?.outcome === "Bye"
+                ? name + " goes through on a bye"
+                : m?.outcome === "Walkover"
+                  ? name + " advances, opponent did not arrive"
+                  : "both players were here")
+          );
+        })(),
         incident: "Incident reported",
         resolve: "Incident reviewed",
         rebuild: "Ratings verified",
