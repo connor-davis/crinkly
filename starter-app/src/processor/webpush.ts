@@ -1,7 +1,7 @@
 // The web push sender, for the standalone worker only. It is kept apart from the notice logic
 // so the browser build never loads the Node push library.
 import { existsSync, readFileSync } from "node:fs";
-import webpush from "web-push";
+import { sendNotification, setVapidDetails } from "web-push";
 import { z } from "zod";
 import type { Push } from "./notify";
 
@@ -18,10 +18,10 @@ export function pusher(file?: string, subject?: string): Push | undefined {
   const keys = keyFile.parse(JSON.parse(readFileSync(file, "utf8")));
   if (!subject || !/^(mailto:|https:\/\/)/.test(subject))
     throw Error("Set CRINKLY_PUSH_SUBJECT to a mailto: or https: contact.");
-  webpush.setVapidDetails(subject, keys.publicKey, keys.privateKey);
+  setVapidDetails(subject, keys.publicKey, keys.privateKey);
   return {
     send: async (device, payload) => {
-      await webpush.sendNotification(device, payload, { TTL: 86400 });
+      await sendNotification(device, payload, { TTL: 86400 });
     },
   };
 }

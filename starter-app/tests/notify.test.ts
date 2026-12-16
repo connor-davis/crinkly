@@ -10,7 +10,7 @@ const lib = vi.hoisted(() => ({
   setVapidDetails: vi.fn(),
   sendNotification: vi.fn(),
 }));
-vi.mock("web-push", () => ({ default: lib }));
+vi.mock("web-push", () => lib);
 
 import { alertRecords } from "../src/domain/erasure";
 import { keyBytes, maxDevices, mergeDevices } from "../src/domain/push";
@@ -165,5 +165,22 @@ describe("the push sender", () => {
     );
     writeFileSync(file, JSON.stringify({ publicKey: "short" }));
     expect(() => pusher(file, "mailto:ops@example.test")).toThrow();
+  });
+});
+
+// The real push library, not the mock above: the named imports exist and accept a key pair.
+// The bundled worker failed once because it imported a default export that web-push does not have.
+describe("real web-push library", () => {
+  it("exports the functions the worker imports", async () => {
+    const real = await vi.importActual<typeof import("web-push")>("web-push");
+    const keys = pair();
+    expect(typeof real.sendNotification).toBe("function");
+    expect(() =>
+      real.setVapidDetails(
+        "mailto:test@example.org",
+        keys.publicKey,
+        keys.privateKey,
+      ),
+    ).not.toThrow();
   });
 });
