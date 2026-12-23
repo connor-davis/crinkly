@@ -62,13 +62,12 @@ vi.mock("../src/app/data", () => ({
 import { watchDeadlines } from "../src/processor/deadlines";
 import {
   deliverDue,
-  messageId,
   retryLater,
   watchNotices,
   type Later,
 } from "../src/processor/notify";
 import { scrubSeries } from "../src/processor/erasure";
-import { inboxPath, subscriptionPath } from "../src/app/paths";
+import { subscriptionPath } from "../src/app/paths";
 
 const meta = { fromCache: false, hasPendingWrites: false };
 const state = () => night(0, 0, "2027-02-08");

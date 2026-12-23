@@ -3,7 +3,7 @@ import { Clock3 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Match } from "../../app/model";
 import { Registration } from "../tournament/Registration";
-import { Draft, Facts, Panel } from "./WorkspaceParts";
+import { Draft, Panel } from "./WorkspaceParts";
 import { PlayerFixtures } from "./PlayerFixtures";
 import { SwapPlanner } from "./SwapPlanner";
 import { Attendance } from "./AttendancePage";
