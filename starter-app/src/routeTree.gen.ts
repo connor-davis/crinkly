@@ -19,6 +19,7 @@ import { Route as RulesRouteImport } from "./routes/rules";
 import { Route as ScheduleRouteImport } from "./routes/schedule";
 import { Route as SetupRouteImport } from "./routes/setup";
 import { Route as TermsRouteImport } from "./routes/terms";
+import { Route as TournamentsRouteImport } from "./routes/tournaments";
 import { Route as TvRouteImport } from "./routes/tv";
 import { Route as MatchesMatchIdRouteImport } from "./routes/matches/$matchId";
 import { Route as OrganiserIndexRouteImport } from "./routes/organiser/index";
@@ -92,6 +93,11 @@ const SetupRoute = SetupRouteImport.update({
 const TermsRoute = TermsRouteImport.update({
   id: "/terms",
   path: "/terms",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const TournamentsRoute = TournamentsRouteImport.update({
+  id: "/tournaments",
+  path: "/tournaments",
   getParentRoute: () => rootRouteImport,
 } as any);
 const TvRoute = TvRouteImport.update({
@@ -226,6 +232,7 @@ export interface FileRoutesByFullPath {
   "/schedule": typeof ScheduleRoute;
   "/setup": typeof SetupRoute;
   "/terms": typeof TermsRoute;
+  "/tournaments": typeof TournamentsRoute;
   "/tv": typeof TvRoute;
   "/matches/$matchId": typeof MatchesMatchIdRoute;
   "/organiser/audit": typeof OrganiserAuditRoute;
@@ -262,6 +269,7 @@ export interface FileRoutesByTo {
   "/schedule": typeof ScheduleRoute;
   "/setup": typeof SetupRoute;
   "/terms": typeof TermsRoute;
+  "/tournaments": typeof TournamentsRoute;
   "/tv": typeof TvRoute;
   "/matches/$matchId": typeof MatchesMatchIdRoute;
   "/organiser/audit": typeof OrganiserAuditRoute;
@@ -299,6 +307,7 @@ export interface FileRoutesById {
   "/schedule": typeof ScheduleRoute;
   "/setup": typeof SetupRoute;
   "/terms": typeof TermsRoute;
+  "/tournaments": typeof TournamentsRoute;
   "/tv": typeof TvRoute;
   "/matches/$matchId": typeof MatchesMatchIdRoute;
   "/organiser/audit": typeof OrganiserAuditRoute;
@@ -337,6 +346,7 @@ export interface FileRouteTypes {
     | "/schedule"
     | "/setup"
     | "/terms"
+    | "/tournaments"
     | "/tv"
     | "/matches/$matchId"
     | "/organiser/audit"
@@ -373,6 +383,7 @@ export interface FileRouteTypes {
     | "/schedule"
     | "/setup"
     | "/terms"
+    | "/tournaments"
     | "/tv"
     | "/matches/$matchId"
     | "/organiser/audit"
@@ -409,6 +420,7 @@ export interface FileRouteTypes {
     | "/schedule"
     | "/setup"
     | "/terms"
+    | "/tournaments"
     | "/tv"
     | "/matches/$matchId"
     | "/organiser/audit"
@@ -446,6 +458,7 @@ export interface RootRouteChildren {
   ScheduleRoute: typeof ScheduleRoute;
   SetupRoute: typeof SetupRoute;
   TermsRoute: typeof TermsRoute;
+  TournamentsRoute: typeof TournamentsRoute;
   TvRoute: typeof TvRoute;
   MatchesMatchIdRoute: typeof MatchesMatchIdRoute;
   OrganiserAuditRoute: typeof OrganiserAuditRoute;
@@ -542,6 +555,13 @@ declare module "@tanstack/react-router" {
       path: "/terms";
       fullPath: "/terms";
       preLoaderRoute: typeof TermsRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/tournaments": {
+      id: "/tournaments";
+      path: "/tournaments";
+      fullPath: "/tournaments";
+      preLoaderRoute: typeof TournamentsRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/tv": {
@@ -726,6 +746,7 @@ const rootRouteChildren: RootRouteChildren = {
   ScheduleRoute: ScheduleRoute,
   SetupRoute: SetupRoute,
   TermsRoute: TermsRoute,
+  TournamentsRoute: TournamentsRoute,
   TvRoute: TvRoute,
   MatchesMatchIdRoute: MatchesMatchIdRoute,
   OrganiserAuditRoute: OrganiserAuditRoute,

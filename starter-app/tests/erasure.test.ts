@@ -42,6 +42,7 @@ import {
   publicBoard,
 } from "../src/processor/organiser";
 import { findTraces, runErasure } from "../src/processor/erasure";
+import { termsVersion } from "../src/domain/terms";
 
 // Opens a test project with the given rules.
 async function open(rules: string, project: string) {
@@ -182,6 +183,7 @@ it("removes a player's details everywhere after confirmation, and keeps results 
           name: i === 3 ? leaverName : "Person " + String.fromCharCode(65 + i),
           slots: [Math.floor(i / 2)],
           knockouts: true,
+          terms: termsVersion,
         },
         state,
       );
@@ -711,6 +713,21 @@ it("resumes after an interruption and finishes once, with one audit record", asy
       (await send(player, "u1", { kind: "forgetRequest" }, "player")).request
         .error,
     ).toBeUndefined();
+    // A player in an open series stays until it settles.
+    const open = await send(
+      boss,
+      "boss",
+      { kind: "forget", target: "u1" },
+      "organiser",
+    );
+    expect(open.request.error).toMatch(/Settle the series first/);
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      for (const folder of ["series", "publicSeries"])
+        await ctx
+          .firestore()
+          .doc(folder + "/abcdef")
+          .update({ phase: "Settled" });
+    });
     const confirm = await send(
       boss,
       "boss",

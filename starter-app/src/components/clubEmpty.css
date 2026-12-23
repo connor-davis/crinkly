@@ -1,0 +1,79 @@
+.clubEmpty.clubDates {
+  background:
+    radial-gradient(ellipse at 50% 36%, #303039 0, transparent 62%), #1a1b1e;
+  border-color: #474851;
+  padding-block: clamp(28px, 7vh, 72px);
+}
+.clubEmpty.clubSmall {
+  padding: 12px 0;
+  border: 0;
+}
+.clubEmpty [data-slot="empty-title"] {
+  margin: 0;
+  color: #faf7ef;
+  font-size: clamp(18px, 4vw, 23px);
+  line-height: 1.25;
+}
+.clubEmpty [data-slot="empty-description"] {
+  margin: 0;
+  color: #c1c2ca;
+  font-size: 15px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.clubEmpty .eightBall {
+  width: clamp(150px, 38vw, 205px);
+  height: auto;
+  overflow: visible;
+}
+.clubSmall .eightBall {
+  width: 112px;
+}
+.clubSmall [data-slot="empty-title"] {
+  font-size: 17px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ballBody {
+    transform-origin: 90px 117px;
+    animation: eightHello 1.8s ease-out;
+  }
+  .ballWave {
+    transform-origin: 29px 84px;
+    animation: eightWave 0.55s ease-in-out 3;
+  }
+  .ballEyes {
+    transform-origin: 95px 73px;
+    animation: eightBlink 3.8s ease-in-out;
+  }
+}
+@keyframes eightHello {
+  25%,
+  65% {
+    transform: translateY(-4px) rotate(-4deg);
+  }
+  45% {
+    transform: rotate(2deg);
+  }
+}
+@keyframes eightWave {
+  25% {
+    transform: rotate(-20deg);
+  }
+  75% {
+    transform: rotate(18deg);
+  }
+}
+@keyframes eightBlink {
+  0%,
+  42%,
+  48%,
+  90%,
+  96%,
+  100% {
+    transform: scaleY(1);
+  }
+  45%,
+  93% {
+    transform: scaleY(0.08);
+  }
+}

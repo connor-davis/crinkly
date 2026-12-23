@@ -1,163 +1,256 @@
-// The player's Tournaments page: every open and upcoming tournament with its details, before they enter.
-import { TournamentDetails } from "./TournamentDetails";
 import { useContext } from "react";
 import { Link } from "@tanstack/react-router";
-import { Banknote, CalendarDays, Clock, Users } from "lucide-react";
+import {
+  ArrowRight,
+  CalendarDays,
+  Plus,
+  Medal,
+  Clock,
+  Users,
+  Ticket,
+  GitFork,
+} from "lucide-react";
 import { Button } from "../../components/ui/button";
+import { Banner } from "./Banner";
+import { PrizeChart } from "../bracket/Bracket";
 import { Card } from "../../components/ui/card";
+import { ClubEmpty } from "../../components/ClubEmpty";
 import { Disclosure } from "../../components/Disclosure";
 import { sortTournaments, type Tournament } from "../../app/tournaments";
-import { publicBoard } from "../../app/sessionContext";
+import { publicBoard, session } from "../../app/sessionContext";
 import { calendar } from "../../domain/calendar";
-import { dayName, defaultFormat } from "../../domain/format";
+import { defaultFormat } from "../../domain/format";
 import { finished } from "../../domain/tournaments";
+import { prizePool } from "../../domain/sponsors";
 import { weekDates } from "../../domain/week";
+import { TournamentDetails } from "./TournamentDetails";
+import { useEventTime } from "./tournamentTime";
 
-// Formats a moment in South African time, such as "Mon 7 Dec, 12:00".
-const when = (value: number) =>
-  new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Africa/Johannesburg",
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(value);
+const dateTime = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Africa/Johannesburg",
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const when = (time: number) => dateTime.format(time);
 
-// Says whether entries are open right now. Only a tournament in registration can take entries.
-// The worker still decides each entry by the server clock. This line is a guide.
-function entryStatus(t: Tournament, now: number) {
-  const c = calendar(t.monday!, t.format);
-  if (t.phase !== "Registration") return "Entries are closed";
-  if (now < c.priorityOpen) return "Entries open " + when(c.priorityOpen);
-  if (now <= c.priorityClose)
-    return (
-      "Entries are open now for returning reserves. Everyone from " +
-      when(c.publicOpen)
-    );
-  if (now < c.publicOpen)
-    return "Entries open to everyone " + when(c.publicOpen);
-  if (now <= c.close) return "Entries are open now";
-  return "Entries are closed";
-}
-
-// One card of facts about a tournament. An open or upcoming one also gets the way in to enter.
-function TournamentCard({ t, past }: { t: Tournament; past?: boolean }) {
+function TournamentCard({ t }: { t: Tournament }) {
+  const { role } = useContext(session);
   const f = t.format ?? defaultFormat(t.monday!);
-  const week = weekDates(t.monday, f);
   const c = calendar(t.monday!, f);
+  const now = useEventTime({
+    monday: t.monday!,
+    format: t.format,
+    phase: "Registration",
+  });
   const name = t.name ?? "Tournament";
-  const short = (date: string) => dayName(date).slice(0, 3);
-  const first = f.rounds[0];
-  const nights = (first.days ?? [first.date])
-    .map((date) => short(date) + " " + Number(date.slice(8)))
-    .join(" · ");
+  const past = finished(t.phase ?? "");
+  const cancelled = t.phase === "Cancelled" || t.phase === "Abandoned";
+  const registration = t.phase === "Registration";
+  const [status, deadline] = !registration
+    ? [t.phase, ""]
+    : now < c.priorityOpen
+      ? ["Upcoming", "Priority opens " + when(c.priorityOpen)]
+      : now <= c.priorityClose
+        ? ["Priority entry", "Closes " + when(c.priorityClose)]
+        : now < c.publicOpen
+          ? ["Public entry soon", "Opens " + when(c.publicOpen)]
+          : now <= c.close
+            ? ["Entries open", "Closes " + when(c.close)]
+            : ["Entries closed", ""];
+  const projected =
+    registration || t.phase === "Draw review" || t.phase === "Confirmation";
+  const full = prizePool(
+    f.places * (f.fee - Math.round((f.fee * f.venueCut) / 100)),
+    f.sponsors,
+    f.carryIn,
+  );
+  const final = t.matches.find(
+    (m) => m.id === "Final" && m.status === "Approved",
+  );
+  const desk =
+    role === "organiser"
+      ? "/organiser/tournament"
+      : past
+        ? "/bracket"
+        : role === "staff"
+          ? "/staff/table"
+          : "/player/entry";
+  const action =
+    role === "organiser"
+      ? past
+        ? "Review tournament"
+        : "Manage tournament"
+      : past
+        ? "View bracket"
+        : role === "staff"
+          ? "Open match desk"
+          : registration && now <= c.close
+            ? "View and enter"
+            : "View my entry";
   return (
-    <Card className="settingPanel" role="group" aria-label={name}>
-      <h2>{name}</h2>
-      <small>{t.phase}</small>
-      <div className="flex items-start gap-3">
-        <CalendarDays size={18} className="shrink-0" aria-hidden />
-        <p>
-          <strong>Playing week</strong>
-          <br />
-          {week.range} ({short(first.date)} to {short(f.rounds.at(-1)!.date)})
-        </p>
-      </div>
-      <p>
-        <strong>Qualifier nights</strong>
-        <br />
-        {nights} · from {first.start}
-        <br />
-        Finals {dayName(f.rounds.at(-1)!.date)}
-      </p>
-      <div className="flex items-start gap-3">
-        <Banknote size={18} className="shrink-0" aria-hidden />
-        <p>
-          <strong>Entry fee</strong>
-          <br />
-          {f.fee ? "R" + f.fee + " cash" : "Free"}
-        </p>
-      </div>
-      <div className="flex items-start gap-3">
-        <Clock size={18} className="shrink-0" aria-hidden />
-        <p>
-          <strong>Registration</strong>
-          <br />
-          Priority: {when(c.priorityOpen)} to {when(c.priorityClose)}
-          <br />
-          Public: {when(c.publicOpen)} to {when(c.close)}
-        </p>
-      </div>
-      <div className="flex items-start gap-3">
-        <Users size={18} className="shrink-0" aria-hidden />
-        <p>
-          <strong>Spaces</strong>
-          <br />
-          {f.places} places, plus a reserve list
-        </p>
-      </div>
-      <Disclosure title="Dates, prizes and sponsors">
-        <TournamentDetails format={f} pot={t.pot} series={t.series} />
-      </Disclosure>
-      {past ? (
-        <Button asChild variant="outline" className="min-h-11">
-          <Link to="/bracket" search={{ t: t.id }}>
-            View bracket
-          </Link>
-        </Button>
-      ) : (
-        <>
-          <strong className="gold" role="status">
-            {entryStatus(t, Date.now())}
-          </strong>
-          <Button asChild className="min-h-11">
+    <Card className="clubEvent" role="group" aria-label={name}>
+      <Banner event={t} />
+      <div className="eventBody">
+        <div className="eventLayout">
+          <div>
+            <div className="eventStatus">
+              <strong
+                data-live={status === "Entries open" || status === "Playing"}
+              >
+                {status}
+              </strong>
+              {deadline && <small>{deadline}</small>}
+              {t.series && <small>Series</small>}
+            </div>
+            <h2>{name}</h2>
+            <p className="eventFact">
+              <CalendarDays />
+              {weekDates(t.monday, f).range}
+            </p>
+            <p className="eventFact">
+              <Users />
+              {f.places} places <Ticket />
+              {f.fee ? "R" + f.fee + " cash entry" : "Free entry"}
+            </p>
+            {t.phase === "Playing" && (
+              <p>
+                {t.matches.filter((m) => m.status === "Approved").length} of{" "}
+                {t.matches.length} matches approved
+              </p>
+            )}
+          </div>
+          {!cancelled && (
+            <div className="eventPrize">
+              {t.pot === undefined ? (
+                <p>Current pot unavailable</p>
+              ) : (
+                <PrizeChart currentPot={t.pot} event={t} final={final} />
+              )}
+              {projected && (
+                <p>
+                  At full capacity{" "}
+                  <strong>R{full.toLocaleString("en-US")}</strong>
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+        {registration && (
+          <div className="eventWindows">
+            <div>
+              <Medal />
+              <p>
+                <small>Priority registration</small>
+                {when(c.priorityOpen)} – {when(c.priorityClose)}
+              </p>
+            </div>
+            <div>
+              <Clock />
+              <p>
+                <small>Public registration</small>
+                {when(c.publicOpen)} – {when(c.close)}
+              </p>
+            </div>
+          </div>
+        )}
+        <div className="eventActions">
+          <Button asChild variant={past ? "outline" : "default"}>
             <Link
-              to="/player/entry"
+              to={desk}
               search={{ t: t.id }}
-              aria-label={"View and enter " + name}
+              aria-label={action + " " + name}
             >
-              View and enter
+              {action}
+              <ArrowRight aria-hidden />
             </Link>
           </Button>
-        </>
-      )}
+          {role === "organiser" &&
+            ["Registration", "Draw review", "Confirmation"].includes(
+              t.phase ?? "",
+            ) && (
+              <Button asChild variant="outline">
+                <Link
+                  to="/organiser/tournament"
+                  search={{ t: t.id, edit: true }}
+                  aria-label={"Edit " + name}
+                >
+                  Edit tournament
+                </Link>
+              </Button>
+            )}
+          {!cancelled && (
+            <TournamentDetails
+              event={t}
+              format={f}
+              pot={t.pot}
+              series={t.series}
+            />
+          )}
+          {!past && (
+            <Button asChild variant="outline">
+              <Link to="/bracket" search={{ t: t.id }}>
+                <GitFork />
+                Bracket
+              </Link>
+            </Button>
+          )}
+          {!past && (
+            <Button asChild variant="outline">
+              <Link to="/schedule" search={{ t: t.id }}>
+                <CalendarDays />
+                Schedule
+              </Link>
+            </Button>
+          )}
+        </div>
+      </div>
     </Card>
   );
 }
 
-// Lists the open and upcoming tournaments as cards. Finished ones wait in a collapsed section.
-export function PlayerTournaments() {
-  const { tournaments, loaded } = useContext(publicBoard);
+export function Tournaments() {
+  const { tournaments, loaded, error } = useContext(publicBoard);
+  const { role } = useContext(session);
   const all = sortTournaments(tournaments ?? []);
   const current = all.filter((t) => !finished(t.phase ?? ""));
   const past = all.filter((t) => finished(t.phase ?? "")).reverse();
+  const create = role === "organiser" && (
+    <Button asChild>
+      <Link to="/organiser/tournament" search={{ create: true, t: undefined }}>
+        <Plus aria-hidden /> New tournament
+      </Link>
+    </Button>
+  );
   return (
-    <div className="settings workspace">
-      <h1>Tournaments</h1>
-      <p>
-        See the dates, fee and entry times before you enter. You enter each
-        tournament separately.
-      </p>
-      {!loaded ? (
+    <div className="settings workspace settingsStack clubEvents">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1>Tournaments</h1>
+        {!!current.length && create}
+      </div>
+      {error ? (
+        <p role="alert">Tournaments are unavailable. Check your connection.</p>
+      ) : !loaded ? (
         <p role="status">Loading tournaments…</p>
       ) : current.length ? (
-        <div className="settingsGrid">
-          {current.map((t) => (
-            <TournamentCard key={t.id} t={t} />
-          ))}
-        </div>
+        current.map((t) => <TournamentCard key={t.id} t={t} />)
       ) : (
-        <Card className="settingPanel">
-          <h2>No tournaments open</h2>
-          <p>The organiser has not announced the next tournament yet.</p>
-        </Card>
+        <ClubEmpty
+          description={
+            create
+              ? "Pick dates and set the entry fee for the next tournament."
+              : undefined
+          }
+        >
+          {create}
+        </ClubEmpty>
       )}
       {past.length > 0 && (
-        <Disclosure title="Past tournaments" className="mt-[18px]">
-          <div className="settingsGrid">
+        <Disclosure title="Past tournaments">
+          <div className="settingsStack">
             {past.map((t) => (
-              <TournamentCard key={t.id} t={t} past />
+              <TournamentCard key={t.id} t={t} />
             ))}
           </div>
         </Disclosure>

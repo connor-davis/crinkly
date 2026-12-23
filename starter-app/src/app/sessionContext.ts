@@ -23,6 +23,8 @@ export const session = createContext<{
 // Live scoreboard state shared with the pages: matches, phase, and whether the data is cached or failed.
 export const publicBoard = createContext<{
   matches?: Match[];
+  name?: string;
+  planRevision?: number;
   phase?: string;
   monday?: string;
   // The format of the selected tournament, or today's week when it has none.
@@ -32,6 +34,7 @@ export const publicBoard = createContext<{
   // The selected tournament's id (the featured one unless "?t=" names another), and every published tournament. Loaded is false until the first answer.
   tournament?: string;
   tournaments?: Tournament[];
+  singleBoard?: boolean;
   loaded?: boolean;
   paused?: boolean;
   cached?: boolean;

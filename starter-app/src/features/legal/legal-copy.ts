@@ -29,7 +29,7 @@ export function legalCopy(
     ],
     [
       "Entering and playing",
-      "We use the details you enter to arrange the draw. To compete, supply a public name, availability, knockout-day commitment and age confirmation. You can use a nickname. Without these details we cannot offer you a place. We record day-before answers and reserve check-ins. Officials record attendance, results, frame margins, incidents and entry-fee receipts or refunds. We do not ask for card details. Other players may report incidents or request swaps involving you. Attendance warnings are private to you and the organisers, can be corrected, and never cause an automatic ban.",
+      "We use the details you enter to arrange the draw. To compete, supply a public name, availability, knockout-day commitment and age confirmation. You can use a nickname. Without these details we cannot offer you a place. For each entry, we record when you entered and which version of the terms you accepted. We record day-before answers and reserve check-ins. Officials record attendance, results, frame margins, incidents and entry-fee receipts or refunds. We do not ask for card details. Other players may report incidents or request swaps involving you. Attendance warnings are private to you and the organisers, can be corrected, and never cause an automatic ban.",
     ],
     [
       "Who sees your information",
@@ -43,7 +43,7 @@ export function legalCopy(
     ],
     [
       "Alerts and optional notifications",
-      "Alerts keeps up to 100 private inbox messages for your account. Each holds a title, body, app link, time and read status. They cover day-before checks, reserve places, refunds and series prizes. If you allow phone notifications, we store up to five device push subscriptions. Each holds a delivery endpoint, encryption keys and creation time. Your account and the organiser's service can read these private subscriptions. It sends through your browser's push provider. You can turn notifications off in your browser or phone settings. Account removal deletes your saved subscriptions and inbox messages. Signing out alone does not delete them.",
+      "Alerts keeps up to 100 private inbox messages for your account. Each holds a title, body, app link, time and read status. They cover day-before checks, reserve places, refunds and series prizes. When you enter, the app may ask to send match reminders. You can decline and still enter. If you allow phone notifications, we store up to five device push subscriptions. Each holds a delivery endpoint, encryption keys and creation time. Your account and the organiser's service can read these private subscriptions. It sends through your browser's push provider. You can turn notifications off in your browser or phone settings. Account removal deletes your saved subscriptions and inbox messages. Signing out alone does not delete them.",
     ],
     [
       "Optional WhatsApp group",
@@ -57,7 +57,7 @@ export function legalCopy(
       "Retention and your device",
       (notice?.retention ??
         "The test organiser reviews records annually and deletes or anonymises unneeded records within 12 months, subject to dispute or legal holds.") +
-        " Signing out does not delete an account. Google may take up to 180 days to remove authentication data from its systems and backups after account deletion. Your device may store app files, a sign-in session, tutorial preferences and public scores. Sign out on shared devices.",
+        " Signing out does not delete an account. Google may take up to 180 days to remove authentication data from its systems and backups after account deletion. Your device may store app files, a sign-in session, tutorial preferences and public scores. Staff stay signed in on a device until they sign out. Sign out on shared devices.",
     ],
     [
       "Security and incidents",
@@ -87,19 +87,23 @@ export function legalCopy(
     ],
     [
       "Entry and play",
-      "An application is subject to availability, the approved draw and confirmation. A reserve place does not guarantee play. The organiser sets each tournament's places, dates, times and race lengths. Check the schedule and playing rules before entering. Answer the day-before check by the published deadline, 20:00 by default. Unanswered first-round places can pass to reserves. All times use Johannesburg local time.",
+      "You must agree to these terms and the player rulebook each time you enter. An application is subject to availability, the approved draw and confirmation. A reserve place does not guarantee play. The organiser sets each tournament's places, dates, times and race lengths. Check the schedule and playing rules before entering. Answer the day-before check by the published deadline, 20:00 by default. Unanswered first-round places can pass to reserves. All times use Johannesburg local time.",
     ],
     [
-      "Cash, refunds and prizes",
-      "The organiser sets the entry fee, venue cut and prize split; defaults are R100, 0% and 70/30. A verified prepayment counts once. For a paid first-round place, I can't make it before the day-before deadline requests a refund. The organiser approves or declines it. Without notice in time, the bar keeps the fee. Unpaid no-shows owe nothing. A cancellation before play refunds held fees. On abandonment, paid attendees choose a refund or credit worth what they paid, with next-event priority. Other held fees are refunded without priority; fees already kept by the bar stay there. A credit must cover the later entry fee. Refunds and payouts are manual.",
+      "Prepaid fees and no-shows",
+      "The venue keeps your full prepaid entry fee if you do not answer the day-before check for your qualifier by the deadline, or if you confirm and do not show up. The fee does not go into the prize pot. To request a refund, tap “I can't make it” in the app from noon until the published deadline (normally 20:00) the day before your qualifier. The organiser approves or declines the request and pays any refund by hand. Unpaid no-shows owe nothing.",
+    ],
+    [
+      "Payments and cancellations",
+      "The organiser sets the entry fee, venue cut and prize split. The defaults are R100, 0% and 70/30. A verified prepayment counts once. A cancellation before play refunds held fees. If the organiser stops an event for good after play has started, every paid player still in gets a full refund. Players already knocked out do not. The organiser decides if the venue keeps their fees or if the fees, less the venue cut, go to the prize fund for a later event. No prizes are paid. On abandonment (an empty final), paid attendees choose a refund or credit worth what they paid, with next-event priority. Other held fees are refunded without priority; fees already kept by the bar stay there. A credit must cover the later entry fee. Refunds and payouts are manual.",
     ],
     [
       "Prizes, sponsors and series",
-      "The published split can cover 1st–5th. Semi-final losers share the 3rd and 4th shares; quarter-final losers share 5th. Amounts round down to R10 and the remainder goes to 1st. A walkover final keeps the split; an empty final pays no prizes. Sponsor multipliers apply after the venue cut, then sponsor cash is added. Item offers show the item, count and place. Series weeks roll over their prize pools and numbered item offers, with one payout at the end. Standings use wins, then frame difference; ties share. Byes and walkovers count as wins without frames. The organiser allocates shared items and series-wide offers by hand.",
+      "The published split can cover 1st–5th. Semi-final losers share the 3rd and 4th shares; quarter-final losers share 5th. Prizes use whole entry fees, or whole rand for free entry. One fee covers every round. Each week in a series has the same entry fee. We split whole fees by percentage, then give spare fees to the largest fractional shares, higher places first on ties. Equal places stay equal. Any balance stays in the prize fund. The organiser can add it to a future pot after sponsor multipliers. A walkover final keeps the split; an empty final pays no prizes. Sponsor multipliers apply after the venue cut, then sponsor cash is added. Item offers show the item, count and place. Series weeks roll over their prize pools and numbered item offers, with one payout at the end. Standings use wins, then frame difference; ties share. Byes and walkovers count as wins without frames. The organiser allocates shared items and series-wide offers by hand.",
     ],
     [
       "Corrections and disputes",
-      "A provisional score can change. Raise errors promptly with the official at the table. Organisers review outstanding incidents and disputed payments before completing the event. Walkovers, vacancies and byes settle automatically ten minutes after check-in closes. An organiser can correct them. Attendance warnings are private, correctable and never create an automatic ban. Absences, vacancies and byes do not change ratings.",
+      "A provisional score can change. Raise errors promptly with the official at the table. Organisers review outstanding incidents and disputed payments before completing the event. Walkovers, vacancies and byes settle automatically ten minutes after check-in closes. Raise any check-in errors with staff before automatic settlement. An organiser cannot undo an automatically settled result. Attendance warnings are private, correctable and never create an automatic ban. Absences, vacancies and byes do not change ratings.",
     ],
   ];
 

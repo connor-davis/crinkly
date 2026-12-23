@@ -1,6 +1,8 @@
 // Settings screen with role-based links to tournament areas, account and rules.
 import { Link } from "@tanstack/react-router";
-import { ChevronRight } from "lucide-react";
+import { useContext } from "react";
+import { publicBoard } from "../../app/sessionContext";
+import { ChevronRight, CircleUserRound, Trophy, LayoutGrid } from "lucide-react";
 import { Card } from "../../components/ui/card";
 import { Disclosure } from "../../components/Disclosure";
 import { Community } from "./Community";
@@ -19,7 +21,7 @@ export const tools: Record<string, string> = {
   "/player/swaps": "Request an exchange or respond to an offer.",
   "/staff/attendance": "Record advance cash, arrivals and knockout check-in.",
   "/player/receipts": "View your entry fees, refunds, credits and prizes.",
-  "/staff/scoring": "Record frames, time decisions and exceptions.",
+  "/staff/scoring": "Opens the match desk to record frames and time decisions.",
   "/staff/incidents": "Report an issue for the organiser.",
   "/organiser/draw": "Review the field, reserves and confirmations.",
   "/organiser/payments": "Reconcile cash, advances and refunds.",
@@ -32,7 +34,7 @@ export const tools: Record<string, string> = {
 const descriptions = {
   organiser: "Create an event, approve the draw and record results.",
   staff: "Check arrivals, record cash and score frames.",
-  player: "Select your availability and confirm your qualifier.",
+  player: "Your entry, your place and what to do next.",
 };
 
 // Settings page: shows the links a signed-in user can open, based on their role.
@@ -47,6 +49,7 @@ export function Settings({
 }) {
   // How many of the role's links go in the first card. The rest go in the operations card.
   const primary = role === "organiser" ? 3 : 2;
+  const { name } = useContext(publicBoard);
 
   return (
     <div className="settings workspace">
@@ -56,12 +59,23 @@ export function Settings({
       {role === "player" && <OverviewDayCheck />}
       <div className="settingsGrid">
         <Card className="settingPanel settingsSection">
-          <h2>Championship</h2>
+          <h2 className="wrap-anywhere">
+            <Trophy aria-hidden />
+            {name ?? "Championship"}
+          </h2>
           <p>
             {desk?.monday
               ? weekDates(desk.monday, desk.format).range + " · " + desk.phase
               : "No tournament scheduled"}
           </p>
+          {role !== "player" && (
+            <Link className="settingRow" to="/tournaments">
+              <span>
+                Tournaments<small>Browse dates, entries and prize pots.</small>
+              </span>
+              <ChevronRight size={17} />
+            </Link>
+          )}
           {areas[role].slice(1, primary).map(([to, title], i) => (
             <Link className="settingRow" key={to} to={to}>
               <span>
@@ -69,7 +83,9 @@ export function Settings({
                   ? "Users and roles"
                   : role === "player"
                     ? "My entry"
-                    : title}
+                    : role === "organiser"
+                      ? "Manage tournament"
+                      : title}
                 <small>
                   {i === 1
                     ? "Manage player, staff and organiser access."
@@ -87,7 +103,10 @@ export function Settings({
           </Link>
         </Card>
         <Card className="settingPanel settingsSection">
-          <h2>Account</h2>
+          <h2>
+            <CircleUserRound aria-hidden />
+            Account
+          </h2>
           <p>Profile and security</p>
           <Link to="/alerts" className="settingRow">
             <span>
@@ -118,6 +137,7 @@ export function Settings({
         </Card>
         <Card className="settingPanel settingsSection">
           <h2>
+            <LayoutGrid aria-hidden />
             {role === "organiser"
               ? "Tournament operations"
               : role === "player"

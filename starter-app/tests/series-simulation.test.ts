@@ -39,6 +39,7 @@ import {
 import { seriesId } from "../src/domain/series";
 import type { Sponsor } from "../src/domain/sponsors";
 import { tournamentId } from "../src/domain/tournaments";
+import { termsVersion } from "../src/domain/terms";
 
 const second = 1000,
   minute = 60000,
@@ -450,6 +451,7 @@ it("plays a two-week series of 12-place tournaments with byes, reserves, no-show
           name: names[uids.indexOf(e.uid)],
           slots: e.slots,
           knockouts: true,
+          terms: termsVersion,
         },
         c.publicOpen + hour + n * second,
         tid,
@@ -594,6 +596,13 @@ it("plays a two-week series of 12-place tournaments with byes, reserves, no-show
     s = await state(t1);
     expect([s.pot, s.bar]).toEqual([270, 30]);
 
+    await deliver(t1, at(tue, "18:00"));
+    await deliver(t1, at(tue, "18:05"));
+    expect(await inbox(silent)).toEqual([
+      "Confirm your place for tomorrow",
+      "Will you be there?",
+    ]);
+
     // The deadline is 20:00. The worker refuses to run the check early, and late answers are refused too.
     await robot(
       { kind: "dayCheck", date: wed },
@@ -644,6 +653,7 @@ it("plays a two-week series of 12-place tournaments with byes, reserves, no-show
       "Your place was freed",
     ]);
     expect(await inbox(silent)).toEqual([
+      "Confirm your place for tomorrow",
       "Will you be there?",
       "Your place was freed",
     ]);
@@ -669,6 +679,13 @@ it("plays a two-week series of 12-place tournaments with byes, reserves, no-show
     ]);
     expect([s.pot, s.bar]).toEqual([675, 225]);
 
+    await deliver(t1, at(wed, "18:00"));
+    expect(await inbox("p14")).toEqual([
+      "Can you stand by tomorrow?",
+      "Can you stand by?",
+    ]);
+    expect(await inbox(arrives)).toEqual(["Will you be there?"]);
+
     // Wednesday 20:00: Thursday's check. One place gave no answer, so it is freed and no standby reserve fits.
     await player(
       freedAtCheck,
@@ -684,6 +701,7 @@ it("plays a two-week series of 12-place tournaments with byes, reserves, no-show
     expect(s.reserves).toEqual(["p14"]);
     await deliver(t1, at(wed, "20:05"));
     expect(await inbox(freedAtCheck)).toEqual([
+      "Confirm your place for tomorrow",
       "Will you be there?",
       "Your place was freed",
     ]);
@@ -903,6 +921,7 @@ it("plays a two-week series of 12-place tournaments with byes, reserves, no-show
           y.wins - x.wins || y.diff - x.diff || x.uid.localeCompare(y.uid),
       );
     const split = [40, 25, 15, 12, 8];
+    const fractions: { ids: string[]; fraction: number }[] = [];
     const expected = new Map<string, { place: number; amount: number }>();
     for (let i = 0; i < table.length;) {
       let end = i + 1;
@@ -913,17 +932,33 @@ it("plays a two-week series of 12-place tournaments with byes, reserves, no-show
       )
         end++;
       const share = split.slice(i, end).reduce((n, p) => n + p, 0);
+      const exact = (30 * share) / (100 * (end - i));
+      fractions.push({
+        ids: table.slice(i, end).map((r) => r.uid),
+        fraction: exact % 1,
+      });
       for (let j = i; j < end; j++)
         expected.set(table[j].uid, {
           place: i + 1,
-          amount: Math.floor((4620 * share) / 100 / (end - i) / 10) * 10,
+          amount: Math.floor(exact) * 150,
         });
       i = end;
     }
     const firsts = table.filter((r) => expected.get(r.uid)!.place === 1);
     expect(firsts).toHaveLength(1);
-    expected.get(firsts[0].uid)!.amount +=
+    let remaining =
       4620 - [...expected.values()].reduce((n, p) => n + p.amount, 0);
+    for (const { ids, fraction } of fractions.sort(
+      (a, b) => b.fraction - a.fraction,
+    )) {
+      if (fraction && remaining >= ids.length * 150)
+        for (const uid of ids) {
+          expected.get(uid)!.amount += 150;
+          remaining -= 150;
+        }
+    }
+    expect(series.carry).toBe(remaining);
+    expect(series.prizeFee).toBe(150);
     expect(table.length).toBe(12 + 3);
     expect(
       Object.fromEntries(
@@ -940,7 +975,7 @@ it("plays a two-week series of 12-place tournaments with byes, reserves, no-show
         (n: number, r: { amount: number }) => n + r.amount,
         0,
       ),
-    ).toBe(4620);
+    ).toBe(4620 - remaining);
     const items: Record<number, string> = {
       1: "Dinner for two × 2",
       2: "Cue case × 1",
@@ -995,12 +1030,15 @@ it("plays a two-week series of 12-place tournaments with byes, reserves, no-show
     const publicSeries = (
       await getDocFromServer(doc(guest, "publicSeries/" + sid))
     ).data()!;
+    expect(publicSeries.carry).toBe(remaining);
     expect(keys(publicSeries)).toEqual([
+      "carry",
       "id",
       "name",
       "phase",
       "places",
       "pot",
+      "prizeFee",
       "split",
       "standings",
       "tournaments",

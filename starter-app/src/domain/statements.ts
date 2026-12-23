@@ -15,6 +15,7 @@ const fee = z.strictObject({
     "Received",
     "Refund requested",
     "Kept by bar",
+    "Moved to prize fund",
     "Refund due",
     "Refunded",
     "Choice due",
@@ -87,7 +88,14 @@ export function personalRecords(s: State) {
     final.outcome !== "Vacancy"
   ) {
     // Work out how the pot is split between the places.
-    const split = eventPrizes(s.pot, s.format.split, final, s.format.sponsors);
+    const split = eventPrizes(
+      s.pot,
+      s.format.split,
+      final,
+      s.format.sponsors,
+      s.format.fee,
+      s.format.carryIn,
+    );
     // A prize goes to the real entrant of a side, and never to a sample entry. Places that pay nothing are skipped.
     const given: {
       player: string;

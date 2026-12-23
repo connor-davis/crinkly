@@ -7,6 +7,7 @@ import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { Checkbox } from "../../components/ui/checkbox";
 import { Choice } from "../../components/Choice";
+import { Disclosure } from "../../components/Disclosure";
 import { Bout } from "../bracket/Bracket";
 import {
   FinalReview,
@@ -14,16 +15,18 @@ import {
   ArrivalCorrection,
 } from "../operations/Operations";
 import { abnormalReasons, type Desk } from "../../domain/desk";
-import { race, roundOf, roundSize, timeOf } from "../../domain/format";
+import { clockOf, race, roundSize, timeOf } from "../../domain/format";
 import { formatOf } from "../operations/OpsShared";
 import {
   calendar,
   regulation,
+  times,
   canResumeLag,
   lagDuration,
 } from "../../domain/calendar";
 import { arrivalStatus, deadline, useMatchTime } from "../matches/matchTime";
 import { timed } from "../../app/firebase";
+import { MoveMatch, TakeBack } from "./NightChanges";
 import { ReviewHolds } from "./ReviewHolds";
 import { openIncidents, type Send } from "./tournamentShared";
 
@@ -49,7 +52,9 @@ export function Table({
   const m = d.fixtures[d.current];
   const [margin, setMargin] = useState(""),
     [reason, setReason] = useState(""),
-    [note, explain] = useState("");
+    [note, explain] = useState(""),
+    [sure, setSure] = useState(false),
+    [cash, askCash] = useState(false);
   const reasons = abnormalReasons;
 
   // Current time and the deadlines that decide what the staff can do.
@@ -60,6 +65,8 @@ export function Table({
     d.monday,
     !!d.clock || d.lagStarted !== undefined,
     format,
+    d.current,
+    m,
   );
   const arrival = arrivalStatus(d.monday, d.current, now, format, m);
   const timing = regulation(schedule, d.current, now, m);
@@ -168,16 +175,19 @@ export function Table({
               <Button
                 disabled={
                   note.trim().length < 3 ||
-                  (timed && !canResumeLag(schedule, now))
+                  (timed && !canResumeLag(schedule, now, m))
                 }
                 onClick={() => send({ kind: "resume", reason: note })}
               >
                 Resume lag
               </Button>
-              {timed && !canResumeLag(schedule, now) && (
+              {timed && !canResumeLag(schedule, now, m) && (
                 <p role="status">
-                  A full five minutes must fit before {timeOf(schedule.stop)}{" "}
-                  SAST. Resume on an approved date.
+                  A full five minutes must fit before{" "}
+                  {m.startsAt === undefined
+                    ? timeOf(schedule.stop) + " SAST"
+                    : "midnight"}
+                  . Resume on an approved date.
                 </p>
               )}
             </>
@@ -209,15 +219,40 @@ export function Table({
                   agree.
                 </p>
               )}
-              <Button
-                disabled={openIncidents(d) || d.approvalBlocked}
-                onClick={() => send({ kind: "approve" })}
-              >
-                Approve result
-              </Button>
+              {sure ? (
+                <>
+                  <p role="status">
+                    Approve {m.a} {m.x}–{m.y} {m.b}? An organiser can take the
+                    result back until the next match starts.
+                  </p>
+                  <Button
+                    disabled={openIncidents(d) || d.approvalBlocked}
+                    onClick={() => {
+                      setSure(false);
+                      send({ kind: "approve" });
+                    }}
+                  >
+                    Confirm approval
+                  </Button>
+                  <Button variant="outline" onClick={() => setSure(false)}>
+                    Go back
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  disabled={openIncidents(d) || d.approvalBlocked}
+                  onClick={() => setSure(true)}
+                >
+                  Approve result
+                </Button>
+              )}
             </>
           ) : (
-            <p>An organiser must approve this walkover.</p>
+            <p>
+              Only an organiser can approve a walkover. Ask the organiser to
+              open Tournament and tap Approve. The next match appears here when
+              they do.
+            </p>
           )}
         </>
       ) : !active ? (
@@ -231,10 +266,59 @@ export function Table({
                   " cash from each player, then check them in. Check-in closes 30 minutes after the start."
               : m.day +
                 " check-in by " +
-                format.rounds[roundOf(format, d.current)].start +
+                clockOf(times(schedule, d.current, m).arrival) +
                 ". Late players cannot be replaced."}
           </p>
           {timed && <p role="status">{arrival.label}</p>}
+          {timed && !admin && (
+            <p>
+              No-shows settle by themselves 10 minutes after check-in closes.
+              You don't need to tap Absent.
+            </p>
+          )}
+          {next &&
+            (cash ? (
+              <>
+                <p role="status">
+                  Have you received {fee} in cash from {m[next]}?
+                </p>
+                <Button
+                  className="min-h-12 w-full"
+                  disabled={!arrival.canArrive}
+                  onClick={() => {
+                    askCash(false);
+                    send({
+                      kind: "attendance",
+                      fixture: d.current,
+                      side: next,
+                      present: true,
+                      cashReceived: true,
+                    });
+                  }}
+                >
+                  Confirm {fee} and check in {m[next]}
+                </Button>
+                <Button variant="outline" onClick={() => askCash(false)}>
+                  Cancel
+                </Button>
+              </>
+            ) : (
+              <Button
+                className="min-h-12 w-full"
+                disabled={!arrival.canArrive}
+                onClick={() =>
+                  paid(next) || d.creditArrivals?.includes(m[next])
+                    ? send({ kind: "check", side: next, present: true })
+                    : askCash(true)
+                }
+              >
+                {d.creditArrivals?.includes(m[next])
+                  ? "Apply credit and check in " + m[next]
+                  : paid(next)
+                    ? "Check in " + m[next]
+                    : "Take " + fee + " cash and check in " + m[next]}
+              </Button>
+            ))}
           {(["a", "b"] as const).map((side) => (
             <div className="checkLine" key={side}>
               <strong>{m[side]}</strong>
@@ -286,29 +370,6 @@ export function Table({
                 )}
             </div>
           ))}
-          {next && (
-            <Button
-              className="min-h-12 w-full"
-              disabled={!arrival.canArrive}
-              onClick={() =>
-                paid(next) || d.creditArrivals?.includes(m[next])
-                  ? send({ kind: "check", side: next, present: true })
-                  : send({
-                      kind: "attendance",
-                      fixture: d.current,
-                      side: next,
-                      present: true,
-                      cashReceived: true,
-                    })
-              }
-            >
-              {d.creditArrivals?.includes(m[next])
-                ? "Apply credit and check in " + m[next]
-                : paid(next)
-                  ? "Check in " + m[next]
-                  : "Take " + fee + " cash and check in " + m[next]}
-            </Button>
-          )}
           {d.attendance[m.a] === false && d.attendance[m.b] === false && (
             <p role="status">
               Nobody is here. The match settles by itself, so there is nothing
@@ -329,7 +390,9 @@ export function Table({
             {early
               ? "Start from " + deadline(timing.kickoff) + " SAST."
               : tooLate
-                ? "There is no time left for regulation. Report the interruption for review."
+                ? admin
+                  ? "There is no time left in this slot. Move the match to a new start time below."
+                  : "There is no time left in this slot. Ask the organiser to move the match to a new start time."
                 : "Start the clock at the first break. Allow up to " +
                   timing.minutes +
                   " minutes" +
@@ -343,6 +406,24 @@ export function Table({
           >
             Start first break
           </Button>
+          {admin && (
+            <Disclosure title="Someone is not here after all">
+              <p>
+                Take back a wrong check-in before the match starts. The fee
+                stays recorded.
+              </p>
+              {(["a", "b"] as const).map((side) => (
+                <Button
+                  key={side}
+                  variant="outline"
+                  disabled={!arrival.canMarkAbsent}
+                  onClick={() => send({ kind: "check", side, present: false })}
+                >
+                  {m[side]} is absent
+                </Button>
+              ))}
+            </Disclosure>
+          )}
         </>
       ) : (
         <>
@@ -468,7 +549,20 @@ export function Table({
         </>
       )}
 
-      {admin && <ArrivalCorrection key={"arrival-" + m.id} d={d} send={send} />}
+      {admin && (
+        <>
+          <ArrivalCorrection key={"arrival-" + m.id} d={d} send={send} />
+          {!finished || m.outcome === "Walkover" ? (
+            <MoveMatch
+              key={"move-" + m.id}
+              d={d}
+              send={send}
+              open={!!active && !d.clock && tooLate}
+            />
+          ) : null}
+          <TakeBack key={"back-" + d.current} d={d} send={send} />
+        </>
+      )}
       {active && d.clock && !finished && !m.hold && (
         <Button
           disabled={timed && now < d.clock.end}
@@ -494,6 +588,9 @@ export function Table({
               <span>{f.detail}</span>
             </div>
           ))}
+          {!admin && !m.advance && !m.hold && (
+            <p>Wrong frame? Ask an organiser to remove it.</p>
+          )}
           {admin && !m.advance && !m.hold && (
             <>
               <Label>

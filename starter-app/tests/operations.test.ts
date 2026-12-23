@@ -15,6 +15,7 @@ import { action, type Action, prizes } from "../src/domain/desk";
 import { autoSettleGrace, calendar, regulation } from "../src/domain/calendar";
 import { defaultFormat, race } from "../src/domain/format";
 import type { Role } from "../src/app/demo";
+import { termsVersion } from "../src/domain/terms";
 
 // A fixed Monday, used by every test.
 const c = calendar("2027-02-08");
@@ -59,6 +60,7 @@ function offers() {
         name: "Entrant " + String.fromCharCode(65 + i),
         slots: [0, 1, 2, 3, 4, 5, 6, 7],
         knockouts: true,
+        terms: termsVersion,
       },
       "p" + i,
       "player",
@@ -352,6 +354,7 @@ it("carries private ratings across weeks by account, including after a name chan
       {
         kind: "join",
         knockouts: true,
+        terms: termsVersion,
         slots: [0, 1, 2, 3, 4, 5, 6, 7],
         name:
           uid === player
@@ -490,6 +493,7 @@ it("gives a repeated no-show no automatic priority, fee, rating or opponent hist
       name: "Returning player",
       slots: [0, 1, 2, 3, 4, 5, 6, 7],
       knockouts: true,
+      terms: termsVersion,
     } as const;
     expect(() =>
       op(
@@ -935,8 +939,8 @@ it("recognises only reconciled championship prizes for the two final accounts", 
       fee: expect.objectContaining({ channel: "Match-day cash", amount: 100 }),
       award:
         side === "a"
-          ? { place: "Champion", amount: 1120 }
-          : { place: "Runner-up", amount: 480 },
+          ? { place: "Champion", amount: 1100 }
+          : { place: "Runner-up", amount: 500 },
     });
   }
 });
@@ -1150,7 +1154,7 @@ it("refunds replacement and cancellation only once, blocks reconciliation on ope
   for (const invalid of [-1, NaN, Infinity, 10.5])
     expect(() => prizes(invalid, [70, 30])).toThrow();
   expect([0, 500, 1500, 1600].map((p) => prizes(p, [70, 30]).champion)).toEqual(
-    [0, 350, 1050, 1120],
+    [0, 400, 1100, 1100],
   );
   s = op(
     field(),

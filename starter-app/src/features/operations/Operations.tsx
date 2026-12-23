@@ -4,6 +4,8 @@ import { ChevronRight } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { Bout } from "../bracket/Bracket";
 import type { Match } from "../../app/model";
+import { arrivalWindow, calendar } from "../../domain/calendar";
+import { deadline } from "../matches/matchTime";
 import { Attendance } from "./OpsAttendance";
 import { Audit } from "./OpsAudit";
 import { AdvanceCash, Ledger, PlayerSettlement } from "./OpsPayments";
@@ -73,7 +75,31 @@ export function Operations({
           <PlayerSettlement d={d} send={send} />
           <Panel title="Your schedule">
             {mine.length ? (
-              mine.map((m) => <Bout key={m.id} m={m} />)
+              mine.map((m) => {
+                // The check-in time uses the desk copy, which knows the slot and any new start.
+                const at = d.fixtures.findIndex((f) => f.id === m.id);
+                return (
+                  <div key={m.id}>
+                    <Bout m={m} />
+                    {m.status === "Scheduled" &&
+                      m.outcome !== "Bye" &&
+                      at >= 0 && (
+                        <p>
+                          Check in by{" "}
+                          {deadline(
+                            arrivalWindow(
+                              calendar(d.monday, formatOf(d)),
+                              at,
+                              d.fixtures[at],
+                            ).cutoff,
+                          )}{" "}
+                          SAST. If you aren't checked in by then, your opponent
+                          can advance.
+                        </p>
+                      )}
+                  </div>
+                );
+              })
             ) : (
               <p>Fixtures appear here once your place is published.</p>
             )}

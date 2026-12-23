@@ -111,8 +111,12 @@ it("lets a member keep a few devices of their own, and nobody else touch them", 
       { endpoints: [{ ...device(1), keys: { p256dh: "p" } }] },
       { endpoints: [{ ...device(1), keys: { ...device(1).keys, more: "x" } }] },
       { endpoints: [{ ...device(1), keys: { p256dh: 1, auth: "a" } }] },
-      { endpoints: [device(1, Timestamp.fromMillis(Date.now() + 3_600_000))] },
-      { endpoints: [device(1, Timestamp.fromMillis(Date.now() - 3_600_000))] },
+      {
+        endpoints: [device(1, Timestamp.fromMillis(Date.now() + 172_800_000))],
+      },
+      {
+        endpoints: [device(1, Timestamp.fromMillis(Date.now() - 172_800_000))],
+      },
       { endpoints: [{ ...device(1), createdAt: "now" }] },
       { endpoints: [device(1)], extra: 1 },
     ])
@@ -177,7 +181,7 @@ it("lets a member keep a few devices of their own, and nobody else touch them", 
   } finally {
     await env.cleanup();
   }
-});
+}, 30000);
 
 it("lets the worker write messages, and the member read them and mark them read, nothing else", async () => {
   const env = await initializeTestEnvironment({

@@ -6,6 +6,7 @@ import type { Role } from "../app/demo";
 import { arrivalWindow, calendar, confirmationDeadline } from "./calendar";
 import { roundSize } from "./format";
 import { dayName } from "./format";
+import { stopTerms } from "./terms";
 
 // One entry-fee payment. Its state moves through received, refund or credit choices.
 type Payment = {
@@ -22,7 +23,8 @@ type Payment = {
     | "Refunded"
     | "Choice due"
     | "Credited"
-    | "Kept by bar";
+    | "Kept by bar"
+    | "Moved to prize fund";
   credit?: EntryCredit;
   settlement?: "No show" | "Choose" | "Refund" | "Credit";
 };
@@ -63,6 +65,10 @@ type Swap = {
 export type Records = {
   playerRevisions?: Record<string, number>;
   declines?: string[];
+  // When the event was cancelled, so its message goes out however old its nights are.
+  cancelledAt?: number;
+  // The fees a stopped event gave to the prize fund, less the venue cut.
+  fundFees?: number;
   // Players who said they cannot make their first match after the draw was locked.
   cantMakeIt?: string[];
   payments?: Payment[];
@@ -120,8 +126,10 @@ const awaiting = (r: Swap) =>
 // Puts a player in a seat, and links their paid entry to that seat.
 function assign(s: State, pos: number, id: string) {
   s.seats[pos] = id;
-  const m = s.fixtures[firstMatch(s, pos)];
-  m[m.seats[0] === pos ? "a" : "b"] = player(s, id).name;
+  // A bye is already through to the next round, so its name stands on two matches.
+  for (const m of s.fixtures)
+    if (m.seats.includes(pos))
+      m[m.seats[0] === pos ? "a" : "b"] = player(s, id).name;
   const paid = s.payments?.find(
     (p) => p.player === id && p.state === "Received",
   );
@@ -222,7 +230,7 @@ function canExchange(s: State, r: Swap, at: number | undefined) {
   // After the swap deadline, a swap needs a written reason.
   ensure(
     time <= c.swapDeadline || r.reason.length >= 3,
-    "An emergency swap needs a reason after Sunday 18:00.",
+    "An emergency swap needs a reason after 18:00 the day before play.",
   );
 
   // Neither qualifying group can have started yet.
@@ -297,6 +305,15 @@ function recordPayment(
   s.bar += cutOf(s, amount);
 }
 
+// A timely cancellation and the receipt can arrive in either order. Hold the
+// fee until the organiser decides, without counting the player as paid to play.
+export function requestRefund(s: State, uid: string) {
+  const payment = s.payments?.find((p) => p.player === uid);
+  if (payment?.state !== "Received") return;
+  payment.state = "Refund requested";
+  s.paid = s.paid.filter((name) => name !== player(s, uid).name);
+}
+
 // Takes a payment out of the pot and sets its new state, such as refund due.
 // The player gets the whole fee back, so the bar gives back its cut too.
 function removeFromPot(s: State, payment: Payment, state: Payment["state"]) {
@@ -311,6 +328,14 @@ export function keepForBar(s: State, payment: Payment) {
   payment.state = "Kept by bar";
   s.pot -= netOf(s, payment.amount);
   s.bar += netOf(s, payment.amount);
+  s.paid = s.paid.filter((n) => n !== player(s, payment.player).name);
+}
+
+// Moves a payment to the prize fund. The bar keeps only its usual cut.
+function moveToFund(s: State, payment: Payment) {
+  payment.state = "Moved to prize fund";
+  s.pot -= netOf(s, payment.amount);
+  s.fundFees = (s.fundFees ?? 0) + netOf(s, payment.amount);
   s.paid = s.paid.filter((n) => n !== player(s, payment.player).name);
 }
 
@@ -339,6 +364,39 @@ export function forfeitNoShows(s: State, m: State["fixtures"][number]) {
     );
     if (payment) keepForBar(s, payment);
   }
+}
+
+// Undoes forfeitNoShows for one match, when an organiser takes back its result.
+export function returnForfeits(s: State, m: State["fixtures"][number]) {
+  for (const [i, side] of (["a", "b"] as const).entries()) {
+    const payment = s.payments?.find(
+      (p) => p.player === s.seats[m.seats[i]] && p.state === "Kept by bar",
+    );
+    if (!m.empty?.includes(side) && payment) holdAgain(s, payment, true);
+  }
+}
+
+// Puts a payment back in the pot. The bar gives back what it kept, or takes its cut again.
+function holdAgain(s: State, payment: Payment, kept: boolean) {
+  payment.state = "Received";
+  delete payment.settlement;
+  s.pot += netOf(s, payment.amount);
+  s.bar += kept ? -netOf(s, payment.amount) : cutOf(s, payment.amount);
+  s.paid.push(player(s, payment.player).name);
+}
+
+// Undoes openAbandonmentSettlement. It stops once anyone has chosen or been paid.
+export function closeAbandonmentSettlement(s: State) {
+  const rows = (s.payments ?? []).filter((p) => p.settlement);
+  ensure(
+    rows.every(
+      (p) =>
+        (p.settlement === "Choose" && p.state === "Choice due") ||
+        (p.settlement === "No show" && p.state === "Refund due"),
+    ),
+    "A refund or credit was already recorded. This result can no longer be reopened.",
+  );
+  for (const payment of rows) holdAgain(s, payment, false);
 }
 
 // True if the player really took part in the match their payment was for.
@@ -431,21 +489,33 @@ export function operate(
         "Use a separate advance receipt for a confirmed player before their arrival deadline.",
       );
       recordCash(s, a.seat, a.reference);
+      if (s.cantMakeIt?.includes(s.seats[a.seat]))
+        requestRefund(s, s.seats[a.seat]);
       break;
 
-    // Cancelling is only allowed before any match is played. Every payment is then due back.
+    // Cancelling works until the final is decided. Everyone still in gets their fee back.
+    // The fee of a player already knocked out goes to the venue or the prize fund, if their terms said so.
     case "cancel":
       ensure(
         admin &&
           ["Registration", "Draw review", "Confirmation", "Playing"].includes(
             s.phase,
-          ) &&
-          s.current === 0 &&
-          !s.frames.length &&
-          s.fixtures.every((m) => m.status === "Scheduled" && !m.hold),
-        "Only an event cancelled before play qualifies.",
+          ),
+        "This event is already over.",
       );
-      for (const id of s.seats) due(s, id);
+      for (const [seat, id] of s.seats.entries()) {
+        const payment = s.payments?.find((p) => p.player === id);
+        const entry = player(s, id);
+        if (
+          payment?.state === "Received" &&
+          liveMatch(s, seat) < 0 &&
+          (entry.sample || (entry.terms ?? "") >= stopTerms)
+        )
+          (a.fees === "fund" ? moveToFund : keepForBar)(s, payment);
+        else due(s, id);
+      }
+      delete s.clock;
+      delete s.lagStarted;
       for (const r of s.proposals ?? []) if (awaiting(r)) r.state = "Expired";
       s.phase = "Cancelled";
       break;
@@ -854,13 +924,18 @@ export function verifyLedger(s: State) {
   const held = rows.filter(
     (p) => p.state === "Received" || p.state === "Refund requested",
   );
+  // Only a stopped event gives fees to the prize fund.
+  const moved = rows.filter((p) => p.state === "Moved to prize fund");
   ensure(
     s.pot === held.reduce((n, p) => n + netOf(s, p.amount), 0) &&
       s.bar ===
         held.reduce((n, p) => n + cutOf(s, p.amount), 0) +
           rows
             .filter((p) => p.state === "Kept by bar")
-            .reduce((n, p) => n + p.amount, 0),
+            .reduce((n, p) => n + p.amount, 0) +
+          moved.reduce((n, p) => n + cutOf(s, p.amount), 0) &&
+      (s.fundFees ?? 0) === moved.reduce((n, p) => n + netOf(s, p.amount), 0) &&
+      (!moved.length || s.phase === "Cancelled"),
   );
 
   // Each player can hold at most one credit, and the credit must make sense for its week.

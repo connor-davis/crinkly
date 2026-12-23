@@ -14,6 +14,8 @@ import {
   tournamentIdPattern,
 } from "../src/domain/tournaments";
 import type { Action } from "../src/domain/desk";
+import { defaultFormat } from "../src/domain/format";
+import { termsVersion } from "../src/domain/terms";
 
 // A tournament that keeps its dates to itself.
 const slot = (monday: string) => ({ monday, allowOverlap: false });
@@ -70,6 +72,84 @@ const create = (
     others,
   );
 
+describe("editing a tournament", () => {
+  const event = create("2027-01-11", false);
+  const monday = "2027-02-12";
+  const plan = { monday, format: { ...defaultFormat(monday), fee: 175 } };
+  const edit = { kind: "edit", name: "Weekend Cup", plan } as const;
+  it("keeps the identity, checks other dates and protects series fees and allocated funds", () => {
+    const changed = apply(event, "owner", "organiser", edit);
+    expect(changed).toMatchObject({
+      id: event.id,
+      monday,
+      name: edit.name,
+      format: { fee: 175 },
+      planRevision: 1,
+    });
+    expect(() => apply(event, "staff", "staff", edit)).toThrow();
+    expect(() => apply(event, "p", "player", edit)).toThrow();
+    expect(() =>
+      apply(
+        event,
+        "owner",
+        "organiser",
+        edit,
+        undefined,
+        "test",
+        [],
+        undefined,
+        [create(monday, false)],
+      ),
+    ).toThrow(/clash/);
+    expect(() =>
+      apply({ ...event, series: "aaa111" }, "owner", "organiser", edit),
+    ).toThrow(/series entry fee/);
+    expect(() =>
+      apply(
+        { ...event, format: { ...event.format, carryIn: 15 } },
+        "owner",
+        "organiser",
+        edit,
+      ),
+    ).toThrow(/fund allocations/);
+    expect(() =>
+      apply(event, "owner", "organiser", edit, Date.parse("2027-02-13")),
+    ).toThrow(/registration dates/);
+  });
+  it("locks the plan with the first entry, then locks name and sponsors at play", () => {
+    const entered = apply(event, "one", "player", {
+      kind: "join",
+      terms: termsVersion,
+      name: "Sam",
+      knockouts: true,
+      slots: [0],
+    });
+    expect(() => apply(entered, "owner", "organiser", edit)).toThrow(
+      /first entry/,
+    );
+    const rename = { kind: "edit", name: "New Cup", sponsors: [] } as const;
+    const changed = apply(entered, "owner", "organiser", {
+      ...rename,
+      sponsors: [],
+    });
+    expect(changed.entries).toEqual(entered.entries);
+    expect(changed.name).toBe("New Cup");
+    for (const phase of [
+      "Playing",
+      "Complete",
+      "Cancelled",
+      "Reconciliation",
+      "Abandoned",
+    ] as const)
+      expect(() =>
+        apply({ ...entered, phase }, "owner", "organiser", {
+          ...rename,
+          sponsors: [],
+        }),
+      ).toThrow(/before play/);
+  });
+});
+
 describe("creating a tournament", () => {
   it("makes the id from the Monday and the request id, so a retry makes the same one", () => {
     const first = create("2027-01-11", false);
@@ -87,7 +167,7 @@ describe("creating a tournament", () => {
     });
   });
 
-  it("only lets an organiser create, and only on a Monday", () => {
+  it("only lets an organiser create, on any weekday", () => {
     const make = (role: "staff" | "organiser", monday: string) =>
       apply(blank(), "x", role, {
         kind: "create",
@@ -96,7 +176,7 @@ describe("creating a tournament", () => {
         allowOverlap: false,
       });
     expect(() => make("staff", "2027-01-11")).toThrow();
-    expect(() => make("organiser", "2027-01-12")).toThrow();
+    expect(make("organiser", "2027-01-12").monday).toBe("2027-01-12");
   });
 
   it("refuses a clash when either side keeps its dates to itself, naming the other tournament", () => {

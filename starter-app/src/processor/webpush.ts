@@ -20,8 +20,14 @@ export function pusher(file?: string, subject?: string): Push | undefined {
     throw Error("Set CRINKLY_PUSH_SUBJECT to a mailto: or https: contact.");
   setVapidDetails(subject, keys.publicKey, keys.privateKey);
   return {
-    send: async (device, payload) => {
-      await sendNotification(device, payload, { TTL: 86400 });
+    send: async (device, payload, expiresAt) => {
+      const TTL =
+        expiresAt === undefined
+          ? 86400
+          : Math.floor((expiresAt - Date.now()) / 1000);
+      if (TTL < 0) return;
+      // A silent push service must not hold the worker.
+      await sendNotification(device, payload, { TTL, timeout: 10_000 });
     },
   };
 }

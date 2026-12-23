@@ -74,42 +74,45 @@
 }
 
 .mp-dates {
-  display: grid;
-  grid-template-columns: 1.35fr repeat(5, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   flex: 1 1 24rem;
   min-width: 0;
+  gap: 1px;
   border: 1px solid var(--mp-line);
-  border-radius: 0.7rem;
-  background: var(--mp-panel);
+  border-radius: var(--control-radius);
+  overflow: hidden;
+  background: var(--mp-line);
 }
 
 .mp-dates button {
+  flex: 1 1 44px;
+  min-width: 0;
   display: grid;
   place-content: center;
+  gap: 4px;
   min-height: 3.5rem;
-  padding: 0.35rem 0.1rem;
-  border-block-end: 2px solid transparent;
+  padding: 0.4rem 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--mp-panel);
   color: var(--mp-muted);
   cursor: pointer;
   text-align: center;
 }
-
 .mp-dates button:first-child {
-  border-radius: 0.65rem 0 0 0.65rem;
-}
-.mp-dates button:last-child {
-  border-radius: 0 0.65rem 0.65rem 0;
-}
-.mp-dates button + button {
-  border-inline-start: 1px solid var(--mp-line);
+  flex: 1.35 1 62px;
 }
 .mp-dates button:hover {
-  background: #28251f;
+  background: #282829;
 }
 .mp-dates button[aria-pressed="true"] {
-  border-block-end-color: var(--color-border);
-  background: #322a19;
-  color: var(--mp-gold-text);
+  background: #382f1e;
+  color: var(--gold);
+}
+.mp-dates button:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: -3px;
 }
 .mp-dates button span {
   font-size: 0.68rem;
@@ -170,7 +173,7 @@
   gap: 0.4rem 1rem;
   padding: 0.82rem clamp(0.75rem, 2.5vw, 1.3rem);
   border-radius: 0.7rem 0.7rem 0 0;
-  background: #24221e;
+  background: transparent;
 }
 
 .mp-day-heading h2 span {
@@ -320,10 +323,9 @@
 
 /* Scoreboard: the score panel at the top of a match page, with both players and the tally. */
 .mp-scoreboard {
-  border: 1px solid var(--color-border);
-  border-top: 2px solid var(--color-border);
-  border-radius: 0.8rem;
-  background: #1c1d20;
+  border: 1px solid var(--mp-line);
+  border-radius: var(--panel-radius);
+  background: var(--carbon);
 }
 
 .mp-score-top {
@@ -373,7 +375,7 @@
   display: grid;
   place-items: center;
   padding: 0.85rem;
-  border-block-start: 1px solid var(--color-border);
+  border-block-start: 1px solid var(--mp-line);
   color: var(--mp-gold-text);
   font-size: 0.82rem;
   text-align: center;
@@ -393,16 +395,17 @@
   margin-block-start: 1.7rem;
 }
 .mp-match-info dl {
-  margin: 0.8rem 0 0.4rem;
-  border-block-end: 1px solid var(--mp-line);
+  margin: 0.35rem 0 0.4rem;
 }
 
 .mp-match-info dl > div {
   display: grid;
-  grid-template-columns: 1.25rem minmax(0, 0.6fr) minmax(0, 1fr);
+  grid-template-columns: 1.25rem minmax(0, min(32%, 14rem)) minmax(0, 1fr);
   gap: 0.5rem 0.7rem;
   align-items: baseline;
   padding: 0.8rem 0.2rem;
+}
+.mp-match-info dl > div + div {
   border-block-start: 1px solid var(--mp-line);
 }
 

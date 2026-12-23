@@ -19,9 +19,14 @@ import {
 } from "../app/data";
 import { inboxPath, memberPath, subscriptionPath } from "../app/paths";
 import type { State } from "../domain/competition";
-import { answerWindow, playDates } from "../domain/dayCheck";
+import { playDates } from "../domain/dayCheck";
 import type { Series } from "../domain/series";
-import { notices, seriesNotices, type Notice } from "../domain/notices";
+import {
+  checkTimes,
+  notices,
+  seriesNotices,
+  type Notice,
+} from "../domain/notices";
 import { finishedPhases } from "../domain/tournaments";
 import { digest } from "./requests";
 
@@ -32,7 +37,9 @@ export type Device = {
 };
 
 // Sends one push message to one device. It throws an error with a `statusCode` when the push service refuses.
-export type Push = { send: (device: Device, payload: string) => Promise<void> };
+export type Push = {
+  send: (device: Device, payload: string, expiresAt?: number) => Promise<void>;
+};
 
 // How many messages one inbox keeps. The rules also stop a list from asking for more.
 export const inboxSize = 100;
@@ -65,36 +72,78 @@ export async function trim(db: Firestore, uid: string, keep = inboxSize) {
   return old.length;
 }
 
-// Sends one message to every saved device of the member, and forgets the devices that are gone.
+// How long one phone may take, and how often a failed push is tried again.
+const pushTimeout = 15_000;
+const retryEvery = 60_000;
+const retryLimit = 5;
+
+// A push that failed to be sent, kept in memory to try again while it is still useful.
+export type Later = {
+  uid: string;
+  payload: string;
+  expiresAt: number;
+  endpoints: string[];
+  tries: number;
+};
+
+// A refusal that will not change. Anything else (no reply, 429, 5xx, a timeout) is passing.
+const lasting = (error: unknown) => {
+  const status = (error as { statusCode?: number } | null)?.statusCode ?? 0;
+  return gone(error) || (status >= 400 && status < 500 && status !== 429);
+};
+
+// Sends one message to the saved devices of the member, and forgets the devices that are gone.
+// Phones are tried side by side, and each is given a limited time. Returns the devices to try again.
 export async function pushTo(
   db: Firestore,
   push: Push,
   uid: string,
   payload: string,
+  expiresAt?: number,
+  only?: string[],
 ) {
   const ref = doc(db, subscriptionPath(uid));
   const saved = (await getDocFromServer(ref)).get("endpoints") as
     Device[] | undefined;
   const dead: string[] = [];
-  for (const device of saved ?? []) {
-    try {
-      await push.send(device, payload);
-    } catch (error) {
-      if (gone(error)) dead.push(device.endpoint);
-      else
-        console.error(
-          "Push not sent, status",
-          (error as { statusCode?: number } | null)?.statusCode ?? "none",
-        );
-    }
+  const again: string[] = [];
+  await Promise.all(
+    (saved ?? [])
+      .filter((d) => !only || only.includes(d.endpoint))
+      .map(async (device) => {
+        try {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([
+            push.send(device, payload, expiresAt),
+            new Promise<never>((_, no) => {
+              timer = setTimeout(() => no(Error("timeout")), pushTimeout);
+            }),
+          ]).finally(() => clearTimeout(timer));
+        } catch (error) {
+          if (gone(error)) dead.push(device.endpoint);
+          else {
+            if (!lasting(error)) again.push(device.endpoint);
+            console.error(
+              "Push not sent, status",
+              (error as { statusCode?: number } | null)?.statusCode ?? "none",
+            );
+          }
+        }
+      }),
+  );
+  if (dead.length) {
+    // Read again so a phone saved during the send is not lost.
+    const now = (await getDocFromServer(ref)).get("endpoints") as
+      Device[] | undefined;
+    const left = (now ?? []).filter((d) => !dead.includes(d.endpoint));
+    if (left.length) await updateDoc(ref, { endpoints: left });
+    else await deleteDoc(ref);
   }
-  if (!dead.length) return;
-  const left = (saved ?? []).filter((d) => !dead.includes(d.endpoint));
-  if (left.length) await updateDoc(ref, { endpoints: left });
-  else await deleteDoc(ref);
+  return again;
 }
 
-// Saves one message in the inbox and then pushes it. A message already saved is never sent again.
+// Saves one message in the inbox. A message already saved is never saved again.
+// Returns the push to send, once every inbox row of this run has been saved.
 async function deliverOne(
   db: Firestore,
   push: Push | undefined,
@@ -124,13 +173,61 @@ async function deliverOne(
   sent.add(key);
   await trim(db, n.uid).catch(() => console.error("Inbox trim failed"));
   if (push)
-    await pushTo(
-      db,
-      push,
-      n.uid,
-      JSON.stringify({ title: n.title, body: n.body, link: n.link }),
-    ).catch(() => console.error("Push failed"));
+    return {
+      uid: n.uid,
+      payload: JSON.stringify({ title: n.title, body: n.body, link: n.link }),
+      expiresAt: n.expiresAt ?? Date.now() + 86_400_000,
+    };
 }
+
+// Sends the saved pushes. A phone that failed for a passing reason is kept to try again.
+async function sendAll(
+  db: Firestore,
+  push: Push | undefined,
+  queued: NonNullable<Awaited<ReturnType<typeof deliverOne>>>[],
+  later: Later[],
+) {
+  await Promise.all(
+    queued.map((q) =>
+      pushTo(db, push!, q.uid, q.payload, q.expiresAt)
+        .then((endpoints) => {
+          if (endpoints.length) later.push({ ...q, endpoints, tries: 1 });
+        })
+        .catch(() => console.error("Push failed")),
+    ),
+  );
+}
+
+// Tries the failed pushes again while the message is still useful. Gives up after a few tries.
+export async function retryLater(
+  db: Firestore,
+  push: Push | undefined,
+  later: Later[],
+  now: number,
+) {
+  const due = later.splice(0).filter((l) => l.expiresAt > now);
+  if (!push) return;
+  await Promise.all(
+    due.map((l) =>
+      pushTo(db, push, l.uid, l.payload, l.expiresAt, l.endpoints)
+        .then((endpoints) => {
+          if (endpoints.length && l.tries < retryLimit)
+            later.push({ ...l, endpoints, tries: l.tries + 1 });
+        })
+        .catch(() => console.error("Push failed")),
+    ),
+  );
+}
+
+// One damaged tournament must not stop the messages of the others.
+const safeNotices = (state: State, now: number) => {
+  try {
+    return notices(state, now);
+  } catch {
+    console.error("Messages for one tournament could not be worked out");
+    return [];
+  }
+};
 
 // Delivers every message that is due for these tournaments. `sent` remembers what this run already did.
 export async function deliverDue(
@@ -139,28 +236,35 @@ export async function deliverDue(
   states: State[],
   now: number,
   sent = new Set<string>(),
+  later: Later[] = [],
 ) {
+  const queued: NonNullable<Awaited<ReturnType<typeof deliverOne>>>[] = [];
   for (const state of states)
-    for (const n of notices(state, now)) {
+    for (const n of safeNotices(state, now)) {
       // Practice players have no account to tell.
       if (/^sample-\d+$/.test(n.uid)) continue;
       try {
-        await deliverOne(db, push, n, sent);
+        const q = await deliverOne(db, push, n, sent);
+        if (q) queued.push(q);
       } catch {
         console.error(
           "Message not saved. It is tried again at the next change.",
         );
       }
     }
+  // Every inbox row is saved before the first push, so a slow phone never delays an inbox.
+  await sendAll(db, push, queued, later);
 }
 
-// The next moment a message can become due: noon the day before, or just after the answer deadline.
+// Wake for the invitation, optional reminder and deadline even without a new snapshot.
 export function nextNotice(states: State[], now: number) {
   return states
     .flatMap((s) =>
       playDates(s).flatMap((date) => {
-        const { open, deadline } = answerWindow(s, date);
-        return [open, deadline + 1];
+        const { open, deadline, reminder } = checkTimes(s, date);
+        return reminder === undefined
+          ? [open, deadline + 1]
+          : [open, reminder, deadline + 1];
       }),
     )
     .filter((at) => at > now)
@@ -171,16 +275,41 @@ export function nextNotice(states: State[], now: number) {
 // next due time. The snapshot only wakes it. No timer rereads a tournament.
 export function watchNotices(db: Firestore, push?: Push) {
   let events: State[] = [];
+  // Events cancelled in the last week, so their players are told and refunds are shown.
+  let cancelled: State[] = [];
   let timer: ReturnType<typeof setTimeout>;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   const sent = new Set<string>();
+  const later: Later[] = [];
 
   // Runs are queued, so two never overlap.
   let running: Promise<unknown> = Promise.resolve();
   const run = () => {
     running = running
-      .then(() => deliverDue(db, push, events, Date.now(), sent))
+      .then(() =>
+        deliverDue(
+          db,
+          push,
+          [...events, ...cancelled],
+          Date.now(),
+          sent,
+          later,
+        ),
+      )
+      .then(arm)
       .catch(() => console.error("Messages not delivered"));
+  };
+  // Failed pushes are tried again each minute, until each is no longer useful.
+  const arm = () => {
+    if (stopped || retryTimer || !later.length) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      running = running
+        .then(() => retryLater(db, push, later, Date.now()))
+        .then(arm)
+        .catch(() => console.error("Messages not delivered"));
+    }, retryEvery);
   };
   const schedule = () => {
     clearTimeout(timer);
@@ -208,6 +337,20 @@ export function watchNotices(db: Firestore, push?: Push) {
     },
     () => console.error("Messages stopped listening"),
   );
+  // Only an event cancelled in the last week is messaged, so an old one stays quiet after a restart.
+  const stopCancelled = onSnapshot(
+    query(
+      collection(db, "tournaments"),
+      where("cancelledAt", ">=", Date.now() - 7 * 86_400_000),
+    ),
+    { includeMetadataChanges: true },
+    (snap) => {
+      if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+      cancelled = snap.docs.map((d) => d.data() as State);
+      if (cancelled.length) run();
+    },
+    () => console.error("Cancelled messages stopped listening"),
+  );
   const stopSeries = onSnapshot(
     query(collection(db, "series"), where("phase", "==", "Settled")),
     { includeMetadataChanges: true },
@@ -215,20 +358,27 @@ export function watchNotices(db: Firestore, push?: Push) {
       if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
       const due = snap.docs.flatMap((d) => seriesNotices(d.data() as Series));
       running = running.then(async () => {
+        const queued: NonNullable<Awaited<ReturnType<typeof deliverOne>>>[] =
+          [];
         for (const n of due) {
           if (/^sample-\d+$/.test(n.uid)) continue;
-          await deliverOne(db, push, n, sent).catch(() =>
+          const q = await deliverOne(db, push, n, sent).catch(() =>
             console.error("Series message not saved"),
           );
+          if (q) queued.push(q);
         }
+        await sendAll(db, push, queued, later);
+        arm();
       });
     },
     () => console.error("Series messages stopped listening"),
   );
   return () => {
     stopSeries();
+    stopCancelled();
     stopped = true;
     clearTimeout(timer);
+    clearTimeout(retryTimer);
     stop();
   };
 }

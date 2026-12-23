@@ -4,15 +4,16 @@ import { abnormalReasons } from "./desk";
 import type { State } from "./competition";
 import type { History } from "./draw";
 import { calendar } from "./calendar";
-import { fixtureDate as cDate } from "./dayCheck";
 import {
   byesFor,
   feedersOf,
+  fieldSize,
   ids,
   race,
   roundOf,
   roundSize,
   roundStart,
+  smallestField,
 } from "./format";
 
 // Stops with a clear message when the saved data does not add up.
@@ -30,12 +31,19 @@ export function results(s: State, live = false) {
   // Play order is chronological, and the stored matches follow it.
   const fixtureOrder = ids(s.format);
   const first = roundSize(s.format, 0);
-  const byes = byesFor(s.format, s.format.places);
+  // The draw may hold fewer players than planned, but never fewer than the bracket allows.
+  const field = fieldSize(s.format, s.fixtures);
+  const byes = byesFor(s.format, field);
+  check(
+    field === s.format.places ||
+      (field < s.format.places && field >= smallestField(s.format)),
+  );
   const second = roundStart(s.format, 2);
   // Basic facts about the event: is it drawn, closed or being played.
   const drawn = s.fixtures.length > 0;
   const closed = ["Complete", "Abandoned", "Reconciliation"].includes(s.phase);
-  const playing = s.phase === "Playing";
+  // An event stopped halfway keeps its matches just as they were.
+  const playing = s.phase === "Playing" || (drawn && s.phase === "Cancelled");
 
   // The current match position must be a real match in the order.
   check(
@@ -55,8 +63,8 @@ export function results(s: State, live = false) {
     drawn
       ? !["Setup", "Registration"].includes(s.phase) &&
           s.fixtures.length === fixtureOrder.length &&
-          s.seats.length === s.format.places &&
-          new Set(s.seats).size === s.format.places
+          s.seats.length === field &&
+          new Set(s.seats).size === field
       : ["Setup", "Registration", "Cancelled"].includes(s.phase) &&
           !s.seats.length,
   );
@@ -149,10 +157,7 @@ export function results(s: State, live = false) {
           ? feeders.filter((id) => vacancies.has(id)).length
           : Number(index < byes) +
             (s.freed ?? []).filter(
-              (f) =>
-                f.date === cDate(s, index) &&
-                m.seats.includes(f.seat) &&
-                s.seats[f.seat] === f.uid,
+              (f) => m.seats.includes(f.seat) && s.seats[f.seat] === f.uid,
             ).length),
     );
     // A first-round match carries its slot, unless it is a bye. Its seats are in draw order.
@@ -395,6 +400,11 @@ export function topTen(events: State[]) {
     });
 }
 
+// Finished events whose frames count towards ratings. One cancelled before play has none.
+export const rateable = (s: State) =>
+  ["Complete", "Abandoned"].includes(s.phase) ||
+  (s.phase === "Cancelled" && s.frames.length > 0);
+
 // Works out every player's rating from all past events, taken in date order.
 export function rebuild(events: State[], live = false) {
   // Main ratings, the separate check ratings, and the list of past meetings.
@@ -422,8 +432,11 @@ export function rebuild(events: State[], live = false) {
         if (!ratings.has(e.player)) ratings.set(e.player, 1500);
       }
 
+    // A result still waiting for approval counts while the event runs, but not once it was stopped.
+    const waiting = live && s.phase !== "Cancelled";
+
     // Update the ratings frame by frame. A frame with no margin does not count.
-    for (const { a, b, frames } of results(s, live)) {
+    for (const { a, b, frames } of results(s, waiting)) {
       meetings.push({ a, b, eventStart, played: true });
       for (const f of frames) {
         if (f.margin === null) continue;
@@ -445,7 +458,7 @@ export function rebuild(events: State[], live = false) {
     for (const f of s.frames) {
       const m = s.fixtures.find((r) => r.id === f.match)!;
       if (
-        (m.status !== "Approved" && !(live && m.status === "Provisional")) ||
+        (m.status !== "Approved" && !(waiting && m.status === "Provisional")) ||
         f.reason !== null
       )
         continue;

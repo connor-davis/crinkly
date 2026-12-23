@@ -29,7 +29,17 @@ test("route accessibility and narrow-screen layout", async ({
       .locator("main h1,main h2,main [role=alert]")
       .first()
       .waitFor({ timeout: 5000 });
-    await page.evaluate(() => document.fonts.ready);
+    // The settings heading can appear while the role's desk is still loading.
+    // Check the actual settings cards, including their heading hierarchy.
+    if (/^\/app\/(player|staff|organiser)$/.test(path))
+      await page.locator("main .ws-brief").waitFor();
+    // WebKit sometimes never reports its fonts as ready, so wait three seconds at most.
+    await page.evaluate(() =>
+      Promise.race([
+        document.fonts.ready.then(() => {}),
+        new Promise<void>((done) => setTimeout(done, 3000)),
+      ]),
+    );
 
     // Loads the axe accessibility checker into the page.
     await page.addScriptTag({ content: axe.source });

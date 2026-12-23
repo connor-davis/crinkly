@@ -39,7 +39,11 @@ export function sponsorship(rows: readonly Sponsor[] = []) {
     multiplier: rows.find((s) => s.multiplier > 1)?.multiplier ?? 1,
   };
 }
-export function prizePool(pot: number, rows: readonly Sponsor[] = []) {
+export function prizePool(
+  pot: number,
+  rows: readonly Sponsor[] = [],
+  carryIn = 0,
+) {
   const { cash, multiplier } = sponsorship(rows);
-  return pot * multiplier + cash;
+  return pot * multiplier + cash + carryIn;
 }

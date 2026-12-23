@@ -10,6 +10,7 @@ import { publicBoard } from "../src/processor/organiser";
 import { choose, fits } from "./interactions";
 import { answerWindow } from "../src/domain/dayCheck";
 import { decide, night } from "../tests/helpers/matchNight";
+import { termsVersion } from "../src/domain/terms";
 // Stops unless the test Firestore emulator is running.
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST, "127.0.0.1:18588");
 
@@ -92,6 +93,12 @@ test("players and reserves can see and change their day-before answer on a phone
   await publish();
   await expect(page.getByText(/You can stand by/)).toBeVisible();
   await fits(page);
+
+  // This reserve also ticked Tuesday, but both qualifiers are on Monday.
+  await clock(page, open + 24 * 60 * 60 * 1000);
+  await expect(
+    page.getByRole("button", { name: "I can stand by", exact: true }),
+  ).toHaveCount(0);
 });
 
 // Moves the fake clock to a set time, then tells the page to re-check its state.
@@ -186,6 +193,7 @@ test("organiser and player phones follow Johannesburg deadlines across rest week
         kind: "join",
         name: "Morgan",
         knockouts: true,
+        terms: termsVersion,
         slots: [0, 1, 2, 3, 4, 5, 6, 7],
       },
       c.publicOpen,
@@ -253,7 +261,7 @@ test("organiser and player phones follow Johannesburg deadlines across rest week
     // The final lock opens at a set time, so the lock button waits until then.
     const lock = page.getByRole("button", { name: "Lock draw and begin play" });
     await clock(page, c.lock - 1);
-    await expect(page.getByText(/Final lock opens/)).toBeVisible();
+    await expect(page.getByText(/The draw locks by itself at/)).toBeVisible();
     await expect(lock).toBeDisabled();
     await clock(page, c.lock);
     await expect(lock).toBeEnabled();
@@ -288,6 +296,16 @@ test("organiser and player phones follow Johannesburg deadlines across rest week
     await expect(lock).toBeEnabled();
     await expect(review).toHaveCount(0);
 
+    // An existing field can still be renamed or sponsored, but not repriced.
+    await page.getByRole("link", { name: "Edit tournament" }).click();
+    await expect(page.getByText(/Players have entered/)).toBeVisible();
+    await expect(page.getByLabel("Tournament name")).toBeEditable();
+    await expect(page.getByText("Sponsors", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("Entry fee in rand")).toHaveCount(0);
+    await fits(page);
+    await page.goBack();
+    await expect(lock).toBeEnabled();
+
     // Records a cash prepayment, then cancels the tournament.
     s = apply(
       s,
@@ -306,6 +324,7 @@ test("organiser and player phones follow Johannesburg deadlines across rest week
     await publish();
 
     // Refunds must be recorded before the next tournament can start.
+    await page.getByRole("button", { name: "Use club week" }).click();
     const next = page.getByRole("button", {
       name: "Create tournament",
     });
@@ -615,6 +634,7 @@ test("an abandoned tournament shows the right refund and credit controls on phon
         name: "Entrant " + String.fromCharCode(65 + i),
         slots: [Math.floor(i / 2)],
         knockouts: true,
+        terms: termsVersion,
       },
       i ? "entrant-" + i : uid,
     );

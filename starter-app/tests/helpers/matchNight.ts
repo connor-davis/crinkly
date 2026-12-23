@@ -3,6 +3,7 @@ import { apply, blank, verify, type State } from "../../src/domain/competition";
 import { action, type Action } from "../../src/domain/desk";
 import { defaultFormat, layout, slots } from "../../src/domain/format";
 import type { Role } from "../../src/app/demo";
+import { termsVersion } from "../../src/domain/terms";
 
 // Every test passes the independent bracket and ledger checks after each decision.
 export function decide(
@@ -54,6 +55,7 @@ export function night(fee = 0, venueCut = 0, monday = "2027-02-08") {
         name: "Player " + String.fromCharCode(65 + i),
         slots: slots(format).map((_, n) => n),
         knockouts: true,
+        terms: termsVersion,
       },
       undefined,
       "p" + i,

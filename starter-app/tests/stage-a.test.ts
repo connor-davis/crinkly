@@ -15,6 +15,7 @@ import {
   slots,
   type Format,
 } from "../src/domain/format";
+import { termsVersion } from "../src/domain/terms";
 
 const monday = "2027-02-08";
 
@@ -63,6 +64,7 @@ function run(format: Format, count = format.places) {
           String.fromCharCode(65 + Math.floor(i / 26)),
         slots: all,
         knockouts: true,
+        terms: termsVersion,
       },
       "p" + i,
       "player",
@@ -150,6 +152,41 @@ describe("byes", () => {
 });
 
 describe("whole brackets", () => {
+  it.each([4, 5, 6, 7, 8, 9, 12, 16, 17, 24, 32, 64])(
+    "plays a balanced %i-player draw through four quarter-finals, two semis and a final",
+    (places) => {
+      const bracket = bracketFor(places, true);
+      const rounds = layout(monday, places, undefined, true);
+      const count = places - bracket / 2;
+      rounds[0].days = rounds[0].days!.slice(0, Math.max(1, count));
+      rounds[0].tables = 8;
+      for (const [i, r] of rounds.entries())
+        if (i) {
+          r.date = places === 4 && i === 1 ? monday : addDays(monday, 6 + i);
+          r.start = "16:00";
+          r.finish = "23:00";
+          r.tables = 4;
+        }
+      const f = sized(places, { bracket, rounds, balanced: true });
+      const locked = op(run(f), { kind: "lock" });
+      const last = locked.fixtures.slice(-7);
+      expect(last).toHaveLength(7);
+      expect(last.map((m) => m.id)).toEqual([
+        "QF1",
+        "QF2",
+        "QF3",
+        "QF4",
+        "SF1",
+        "SF2",
+        "Final",
+      ]);
+      if (places === 4)
+        expect(last.slice(0, 4).every((m) => m.outcome === "Bye")).toBe(true);
+      expect(locked.current).toBe(bracket - places);
+      expect(finish(locked).phase).toBe("Reconciliation");
+    },
+    20000,
+  );
   it("plays an eight place bracket to a champion", () => {
     const s = finish(op(run(sized(8)), { kind: "lock" }));
     expect(s.fixtures).toHaveLength(7);
@@ -308,14 +345,17 @@ describe("prizes", () => {
   it("shares third and fourth, then fifth, in a five place split", () => {
     const split = [40, 25, 15, 10, 10];
     expect(prizes(1000, split)).toEqual({
-      champion: 430,
-      runnerUp: 250,
-      semi: 120,
-      quarter: 20,
+      champion: 400,
+      runnerUp: 300,
+      semi: 100,
+      quarter: 0,
+      carry: 100,
     });
-    // The pot is paid out in full.
+    // The unallocated whole fee remains in the prize fund.
     const p = prizes(1000, split);
-    expect(p.champion + p.runnerUp + 2 * p.semi + 4 * p.quarter).toBe(1000);
+    expect(p.champion + p.runnerUp + 2 * p.semi + 4 * p.quarter + p.carry).toBe(
+      1000,
+    );
   });
 
   it("pays a final that was won in full", () => {

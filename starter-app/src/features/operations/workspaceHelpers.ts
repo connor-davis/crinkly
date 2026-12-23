@@ -3,6 +3,7 @@ import type { Match } from "../../app/model";
 import { calendar } from "../../domain/calendar";
 import {
   ids,
+  matchDay,
   minutesOf,
   race,
   roundOf,
@@ -34,16 +35,15 @@ export const isQualifier = (match: Match, format: Format) =>
 // How many frames a player must win to take the match. The fixture id sets this.
 export const raceTo = (match: Match, format: Format) => race(format, match.id);
 
-// The check-in time for a match. A qualifier gets 30 minutes of grace. Later rounds
-// check in half an hour before the round starts, with no grace period.
+// Use the same deadline as the worker. Byes have no check-in.
 export const arrival = (match: Match, format: Format) =>
-  isQualifier(match, format)
-    ? timeOf(minutesOf(match.time) + 30)
-    : timeOf(
-        minutesOf(
-          format.rounds[roundOf(format, ids(format).indexOf(match.id))].start,
-        ) - 30,
-      );
+  match.outcome === "Bye"
+    ? "Not needed"
+    : isQualifier(match, format)
+      ? timeOf(minutesOf(match.time) + 30)
+      : match.startsAt === undefined
+        ? matchDay(format, ids(format).indexOf(match.id)).start
+        : match.time;
 
 // The reasons an abnormal frame can be ruled. The first entry is a blank prompt.
 export const abnormalReasons = [

@@ -15,7 +15,13 @@ export function Attendance({ d, send }: Props) {
   const { role } = useContext(session);
   const format = formatOf(d);
   const fee = "R" + format.fee;
-  const now = useMatchTime(d.monday, false, format);
+  const now = useMatchTime(
+    d.monday,
+    false,
+    format,
+    d.current,
+    d.fixtures[d.current],
+  );
 
   // Stop here when the draw is not locked yet.
   if (d.phase !== "Playing")
@@ -139,9 +145,20 @@ export function Attendance({ d, send }: Props) {
                       <div className="grid gap-2">
                         <span>{present ? "Present" : "Absent"}</span>
                         {present && !paid && pos === d.current && (
-                          <Button onClick={() => select(seat)}>
-                            Record entry cash
-                          </Button>
+                          <>
+                            <Button onClick={() => select(seat)}>
+                              Record entry cash
+                            </Button>
+                            <Button
+                              variant="outline"
+                              disabled={!checkIn.canMarkAbsent}
+                              onClick={() =>
+                                send({ ...arrival, present: false })
+                              }
+                            >
+                              Left without paying
+                            </Button>
+                          </>
                         )}
                         {present && !paid && confirming === seat && (
                           <>

@@ -38,6 +38,58 @@ const sized = (places: number, extra: Partial<Format> = {}): Format => ({
   ...extra,
 });
 
+describe("organiser-assigned matches", () => {
+  it("places the specified matches on each day and restarts table waves each day", () => {
+    const f = defaultFormat(monday);
+    f.balanced = true;
+    f.split = [100];
+    function assign(i: number, pairs: number[][]) {
+      const r = f.rounds[i];
+      const settings = pairs.map(([d, matches]) => ({
+        date: addDays(monday, d),
+        matches,
+        start: "17:00",
+        finish: "20:00",
+        tables: 2,
+        minutes: 45,
+      }));
+      const { matches, ...first } = settings[0];
+      expect(matches).toBeGreaterThan(0);
+      Object.assign(r, first, { days: settings.map((s) => s.date), settings });
+    }
+    assign(0, [
+      [0, 5],
+      [1, 3],
+    ]);
+    assign(1, [
+      [2, 1],
+      [3, 3],
+    ]);
+    const plan = checkFormat(f, monday);
+    expect(slots(plan).map((s) => s.matches)).toEqual([2, 2, 1, 2, 1]);
+    expect(
+      knockoutTimes(plan)
+        .slice(0, 4)
+        .map((s) => [s.id, s.date, s.time]),
+    ).toEqual([
+      ["QF1", addDays(monday, 2), "17:00"],
+      ["QF2", addDays(monday, 3), "17:00"],
+      ["QF3", addDays(monday, 3), "17:00"],
+      ["QF4", addDays(monday, 3), "17:45"],
+    ]);
+    assign(1, [
+      [2, 1],
+      [3, 2],
+    ]);
+    expect(() => checkFormat(f, monday)).toThrow(/Assign each match/);
+    assign(1, [
+      [2, 1],
+      [5, 3],
+    ]);
+    expect(() => checkFormat(f, monday)).toThrow(/before/);
+  });
+});
+
 describe("the default format", () => {
   it("is valid and has today's shape", () => {
     const f = schema.parse(defaultFormat(monday));
@@ -226,6 +278,38 @@ describe("fit warnings", () => {
     );
   });
 
+  it("accepts a weekend start, nonconsecutive dates across months and separate entry windows", () => {
+    const start = "2027-02-13";
+    const f = defaultFormat(start);
+    f.registration = {
+      priorityOpen: "2027-01-02",
+      priorityClose: "2027-01-02",
+      publicOpen: "2027-01-06",
+      close: "2027-02-11",
+    };
+    f.rounds[0].days = [start, "2027-02-20", "2027-02-27", "2027-03-06"];
+    for (const r of f.rounds.slice(1)) r.date = "2027-03-13";
+    const c = calendar(start, checkFormat(f, start));
+    expect(c.priorityOpen).toBe(Date.parse("2027-01-02T12:00+02:00"));
+    expect(c.priorityClose).toBe(Date.parse("2027-01-02T20:00+02:00"));
+    expect(c.publicOpen).toBe(Date.parse("2027-01-06T12:00+02:00"));
+    expect(c.close).toBe(Date.parse("2027-02-11T20:00+02:00"));
+    expect(c.release).toBe(Date.parse("2027-02-12T12:00+02:00"));
+    expect(c.lock).toBe(Date.parse("2027-02-12T20:00+02:00"));
+    for (const patch of [
+      { priorityClose: "2027-01-01" },
+      { publicOpen: "2027-01-02" },
+      { close: "2027-01-05" },
+      { close: "2027-02-12" },
+    ])
+      expect(() =>
+        checkFormat(
+          { ...f, registration: { ...f.registration, ...patch } },
+          start,
+        ),
+      ).toThrow(/registration/i);
+  });
+
   it("refuse a bad format with the reason", () => {
     const f = sized(16);
     expect(() => checkFormat({ ...f, bracket: 8 }, monday)).toThrow();
@@ -243,18 +327,43 @@ describe("fit warnings", () => {
 });
 
 describe("prizes", () => {
-  it("splits a two place pool and keeps the old maths whole", () => {
+  it("never asks for a top-up across fees, cuts and shared places", () => {
+    for (const fee of [0, 1, 75, 100, 150, 2000])
+      for (const parts of [
+        [70, 30],
+        [40, 25, 15, 10, 10],
+        [0, 0, 50, 50],
+      ])
+        for (let pool = 0; pool <= 4200; pool += 37) {
+          const { champion, runnerUp, semi, quarter, carry } = prizes(
+            pool,
+            parts,
+            fee,
+          );
+          expect(
+            [champion, runnerUp, semi, quarter].every(
+              (n) => n >= 0 && n % (fee || 1) === 0,
+            ),
+          ).toBe(true);
+          expect(carry).toBeGreaterThanOrEqual(0);
+          expect(champion + runnerUp + 2 * semi + 4 * quarter + carry).toBe(
+            pool,
+          );
+        }
+  });
+  it("splits a two place pool and uses whole entry fees", () => {
     expect(prizes(1600, [70, 30])).toEqual({
-      champion: 1120,
-      runnerUp: 480,
+      champion: 1100,
+      runnerUp: 500,
       semi: 0,
       quarter: 0,
+      carry: 0,
     });
   });
 
-  it("shares third and fourth, and fifth, rounding down to R10", () => {
+  it("shares third and fourth, and fifth, using an R50 fee", () => {
     // 5 places: 40, 25, 15, 10, 10 of R2 000.
-    const p = prizes(2000, [40, 25, 15, 10, 10]);
+    const p = prizes(2000, [40, 25, 15, 10, 10], 50);
     expect(p.runnerUp).toBe(500);
     // Third and fourth share 25%: R250 each.
     expect(p.semi).toBe(250);
@@ -264,17 +373,19 @@ describe("prizes", () => {
     expect(p.champion).toBe(800);
   });
 
-  it("gives the rounding remainder to first place", () => {
+  it("keeps leftover cash in the prize fund", () => {
     const p = prizes(1005, [50, 20, 15, 10, 5]);
     expect(p.runnerUp).toBe(200);
-    expect(p.semi).toBe(120);
-    expect(p.quarter).toBe(10);
-    expect(p.champion).toBe(1005 - 200 - 240 - 40);
+    expect(p.semi).toBe(100);
+    expect(p.quarter).toBe(0);
+    expect(p.champion).toBe(500);
+    expect(p.carry).toBe(105);
     expect(prizes(0, [100])).toEqual({
       champion: 0,
       runnerUp: 0,
       semi: 0,
       quarter: 0,
+      carry: 0,
     });
     expect(() => prizes(-1, [100])).toThrow();
   });

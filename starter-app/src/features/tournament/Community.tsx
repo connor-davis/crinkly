@@ -12,7 +12,7 @@ import { useEffect, useState } from "react";
 import { doc, runTransaction, serverTimestamp } from "../../app/data";
 import { z } from "zod";
 import { ExternalLink, MessagesSquare } from "lucide-react";
-import { db, useRecord } from "../../app/firebase";
+import { db, notice, useRecord } from "../../app/firebase";
 import { communityPath } from "../../app/paths";
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
@@ -82,6 +82,38 @@ export function CommunityAction() {
         </SheetClose>
       </SheetContent>
     </Sheet>
+  );
+}
+
+// A way to reach the organiser: the group chat when there is one, otherwise the public contact address.
+export function ContactOrganiser() {
+  const saved = useRecord(path, community, { allowMissing: true });
+  const code = saved?.value?.code;
+  if (code && !saved?.cached && !saved?.error)
+    return (
+      <Button asChild variant="outline" className="w-fit">
+        <a
+          href={prefix + code}
+          target="_blank"
+          rel="noopener noreferrer"
+          referrerPolicy="no-referrer"
+        >
+          Open the group chat <ExternalLink aria-hidden />
+        </a>
+      </Button>
+    );
+  const contact = notice?.contact;
+  if (!contact) return null;
+  return (
+    <Button
+      variant="outline"
+      className="w-fit"
+      onClick={() => {
+        window.location.href = "mailto:" + atob(contact);
+      }}
+    >
+      Email the organiser
+    </Button>
   );
 }
 

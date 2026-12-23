@@ -48,7 +48,7 @@ const steps: Record<Role, Step[]> = {
     },
     {
       title: "Registration",
-      body: "When entries open, choose every time slot you can play and confirm all knockout days. Entries open Wednesday 12:00 and close Thursday 20:00 in the week before the tournament Monday.",
+      body: "Choose every time slot you can play, confirm the knockout days and agree to the terms for each entry. You can allow match reminders when you submit. Check the tournament’s registration dates. Entries open at noon and close at 20:00 SAST.",
       page: "/player",
       target: link("/player/register"),
     },
@@ -60,7 +60,7 @@ const steps: Record<Role, Step[]> = {
     },
     {
       title: "The day-before check",
-      body: "From noon the day before play, this card asks if you can come or stand by. Answer by the organiser's deadline, 20:00 by default. For a paid first-round place, I can't make it requests a refund for organiser approval. No notice means the bar keeps the fee.",
+      body: "At noon the day before play, tell us if you can come or stand by. If you haven't answered, we'll remind you two hours before the deadline (usually 20:00). For a prepaid qualifier, I can't make it requests a refund for organiser approval. No notice means the bar keeps the fee.",
       page: "/player/entry",
       target: '[data-tour="day-before"]',
     },
@@ -72,7 +72,7 @@ const steps: Record<Role, Step[]> = {
     },
     {
       title: "Swaps",
-      body: "Can’t make your slot? Ask another player to swap before Sunday 18:00. The organiser approves it.",
+      body: "Can’t make your slot? Ask another player to swap before 18:00 the day before play. The organiser approves it.",
       page: "/player",
       target: link("/player/swaps"),
     },
@@ -142,9 +142,9 @@ const steps: Record<Role, Step[]> = {
     },
     {
       title: "Tournament",
-      body: "Create a tournament with a name and Monday. More options holds places, fee, venue cut, prizes, day plan, sponsors and series. Check the preview, then open registration.",
+      body: "Choose New tournament or edit an existing event. The first entry locks dates, fees, places and prize splits. You can still change the name and sponsors before play.",
       page: "/organiser",
-      target: link("/organiser/tournament"),
+      target: 'main a[href^="/app/tournaments"]',
     },
     {
       title: "Users and roles",
@@ -154,7 +154,7 @@ const steps: Record<Role, Step[]> = {
     },
     {
       title: "Draw",
-      body: "Check the pairings and reserves, then approve the draw. It goes public Friday 12:00.",
+      body: "Check the pairings and reserves, then approve the draw. Publish it from noon the day after registration closes.",
       page: "/organiser",
       target: link("/organiser/draw"),
     },
@@ -284,7 +284,11 @@ function Walkthrough({
   const path = useLocation({ select: (s) => s.pathname });
   const navigate = useNavigate();
   const [rect, setRect] = useState<DOMRect>();
-  const [card, setCard] = useState<{ top: number; left: number }>();
+  const [card, setCard] = useState<{
+    top: number;
+    left: number;
+    maxHeight: number;
+  }>();
   const box = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -299,18 +303,41 @@ function Walkthrough({
     let element: HTMLElement | undefined;
     let tries = 0;
     let frame = 0;
-    const measure = () => setRect(element?.getBoundingClientRect());
+    const measure = () => {
+      if (!element) return;
+      if (!element.isConnected) {
+        observer.unobserve(element);
+        element = undefined;
+        setRect(undefined);
+        frame = requestAnimationFrame(find);
+        return;
+      }
+      const r = element.getBoundingClientRect();
+      if (r.bottom > innerHeight || r.top < 0)
+        element.scrollIntoView({
+          block: "center",
+          inline: "nearest",
+          behavior: "instant",
+        });
+      setRect(element.getBoundingClientRect());
+    };
+    const observer = new ResizeObserver(measure);
+    if (box.current) observer.observe(box.current);
     const find = () => {
       element = visible(target);
       if (element) {
+        observer.observe(element);
         element.scrollIntoView({ block: "center", inline: "nearest" });
         measure();
       } else if (target && tries++ < 90) frame = requestAnimationFrame(find);
     };
     find();
+    window.visualViewport?.addEventListener("resize", measure);
     window.addEventListener("resize", measure);
     window.addEventListener("scroll", measure, true);
     return () => {
+      observer.disconnect();
+      window.visualViewport?.removeEventListener("resize", measure);
       cancelAnimationFrame(frame);
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", measure, true);
@@ -329,23 +356,35 @@ function Walkthrough({
     return () => window.removeEventListener("keydown", keys);
   }, [close]);
 
-  // Place the card next to the highlight. Phones dock it at the bottom.
+  // Measure the usable space around the control, including bottom navigation on phones.
+  // If text wraps or the phone rotates, the card can shrink and scroll independently.
   useLayoutEffect(() => {
     const el = box.current;
-    if (!el || !rect || innerWidth < 640) return setCard(undefined);
-    const { width, height } = el.getBoundingClientRect();
-    const below = rect.bottom + 16 + height < innerHeight;
-    const beside = rect.right + 16 + width < innerWidth;
-    const top = beside
-      ? Math.min(Math.max(12, rect.top), innerHeight - height - 12)
-      : below
-        ? rect.bottom + 16
-        : Math.max(12, rect.top - height - 16);
-    const left = beside
-      ? rect.right + 16
-      : Math.min(Math.max(12, rect.left), innerWidth - width - 12);
-    setCard({ top, left });
+    if (!el || !rect) return setCard(undefined);
+    const height = window.visualViewport?.height ?? innerHeight;
+    const { width } = el.getBoundingClientRect();
+    const margin = 12,
+      gap = 18;
+    const left = Math.max(
+      margin,
+      Math.min(rect.left, innerWidth - width - margin),
+    );
+    const side = rect.right + gap + width + margin <= innerWidth;
+    const above = rect.top - gap - margin;
+    const below = height - rect.bottom - gap - margin;
+    const maxHeight = side ? height - 2 * margin : Math.max(above, below);
+    if (maxHeight < 100) return setCard(undefined);
+    const cardHeight = Math.min(el.scrollHeight + 2, maxHeight);
+    const top = side
+      ? Math.max(margin, Math.min(rect.top, height - margin - cardHeight))
+      : below >= above
+        ? Math.max(margin, rect.bottom + gap)
+        : Math.min(height - margin, rect.top - gap) - cardHeight;
+    setCard({ top, left: side ? rect.right + gap : left, maxHeight });
   }, [rect, step]);
+  useLayoutEffect(() => {
+    if (box.current) box.current.scrollTop = 0;
+  }, [step]);
 
   // Whether this is the final step, which shows Finish instead of Next.
   const last = step === pages.length - 1;
@@ -353,7 +392,7 @@ function Walkthrough({
 
   return (
     <div className="tourLayer">
-      {rect ? (
+      {rect && card ? (
         <div
           className="tourSpot"
           style={{
@@ -372,7 +411,7 @@ function Walkthrough({
         aria-modal="true"
         aria-labelledby="tour-title"
         aria-describedby="tour-body"
-        className={"tourCard" + (card ? "" : rect ? " docked" : " centred")}
+        className={"tourCard" + (card ? "" : " centred")}
         style={card}
       >
         <p className="gold">

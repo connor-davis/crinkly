@@ -2,9 +2,17 @@
 import type { State } from "./competition";
 import type { Action } from "./desk";
 import type { Role } from "../app/demo";
-import { addDays, moment, roundOf, roundSize, slots } from "./format";
+import {
+  addDays,
+  dateOf,
+  moment,
+  matchDay,
+  feedersOf,
+  roundSize,
+  slots,
+} from "./format";
 import { arrivalWindow, autoSettleGrace, calendar } from "./calendar";
-import { keepForBar, redeemCredit } from "./operations";
+import { keepForBar, redeemCredit, requestRefund } from "./operations";
 import { requireState } from "./validation";
 
 // All answers are private, and belong to a play date rather than a whole tournament.
@@ -29,16 +37,27 @@ export const answerWindow = (s: Pick<State, "format">, date: string) => ({
   open: moment(addDays(date, -1), "12:00"),
   deadline: moment(addDays(date, -1), s.format.answerBy),
 });
-export const playDates = (s: Pick<State, "format">) =>
-  [...new Set(s.format.rounds.flatMap((r) => r.days ?? [r.date]))].sort();
-export const fixtureDate = (s: State, index: number) => {
+export const playDates = (s: Pick<State, "format" | "fixtures">) =>
+  [
+    ...new Set([
+      ...s.format.rounds.flatMap((r) => r.days ?? [r.date]),
+      ...s.fixtures.flatMap((m) =>
+        m.startsAt === undefined ? [] : [dateOf(m.startsAt)],
+      ),
+    ]),
+  ].sort();
+export const fixtureDate = (
+  s: Pick<State, "format" | "fixtures">,
+  index: number,
+) => {
   const m = s.fixtures[index];
   if (!m) return undefined;
+  if (m.startsAt !== undefined) return dateOf(m.startsAt);
   return index < roundSize(s.format, 0)
     ? m.slot === undefined
       ? undefined
       : slots(s.format)[m.slot].date
-    : s.format.rounds[roundOf(s.format, index)].date;
+    : matchDay(s.format, index).date;
 };
 
 // Ask seated players with a real qualifier, or players who remain in the knockout bracket.
@@ -51,9 +70,26 @@ export function askedPlayers(s: State, date: string) {
       seat >= 0 && !m.empty?.includes(j ? "b" : "a") ? [s.seats[seat]] : [],
     );
   });
-  // A later date may still have unknown feeders: ask every player not yet eliminated.
-  if (s.format.rounds.slice(1).some((r) => r.date === date)) {
+  // A later fixture can still have unknown entrants. Follow its bracket
+  // back to the first round so split dates only reach possible participants.
+  {
+    const possible = new Set<string>();
+    const include = (id: string) => {
+      if (possible.has(id)) return;
+      possible.add(id);
+      for (const feeder of feedersOf(s.format, id)) include(feeder);
+    };
+    for (let i = first; i < s.fixtures.length; i++) {
+      if (fixtureDate(s, i) === date && s.fixtures[i].status !== "Approved")
+        include(s.fixtures[i].id);
+    }
+    const candidates = new Set(
+      s.fixtures
+        .slice(0, first)
+        .flatMap((m) => (possible.has(m.id) ? m.seats : [])),
+    );
     for (const [seat, uid] of s.seats.entries()) {
+      if (!candidates.has(seat)) continue;
       if (s.freed?.some((f) => f.uid === uid && f.seat === seat)) continue;
       const played = s.fixtures.filter(
         (m) => m.seats.includes(seat) && m.status === "Approved",
@@ -73,13 +109,40 @@ export function askedPlayers(s: State, date: string) {
   return [...new Set(ids)];
 }
 
-// Reserve order is the draw's order. Only people available on that date are asked.
+// True when a player can play on a date: one of their times is that day, or its match was moved there.
+function freeOn(s: State, uid: string, date: string) {
+  const schedule = slots(s.format);
+  return !!s.entries
+    .find((e) => e.player === uid)
+    ?.available.some(
+      (i) =>
+        schedule[i]?.date === date ||
+        s.fixtures.some((m, n) => m.slot === i && fixtureDate(s, n) === date),
+    );
+}
+
+// On site, staff can check in any reserve available that day.
 export const askedReserves = (s: State, date: string) =>
-  (s.reserves ?? []).filter((uid) =>
+  (s.reserves ?? []).filter((uid) => freeOn(s, uid, date));
+
+// Before play, a reserve can be called only for a scheduled qualifier they selected.
+export function scheduledQualifiers(s: State, date: string) {
+  return s.fixtures.filter(
+    (m, i) =>
+      m.status === "Scheduled" &&
+      m.slot !== undefined &&
+      fixtureDate(s, i) === date,
+  );
+}
+
+export function standbyCandidates(s: State, qualifiers: State["fixtures"]) {
+  const times = new Set(qualifiers.map((m) => m.slot));
+  return (s.reserves ?? []).filter((uid) =>
     s.entries
       .find((e) => e.player === uid)
-      ?.available.some((i) => slots(s.format)[i]?.date === date),
+      ?.available.some((i) => times.has(i)),
   );
+}
 
 // Apply the player's own answer. A change back to yes cancels an undecided refund request.
 export function answerDay(
@@ -129,9 +192,15 @@ export function answerDay(
       m.seats.includes(s.seats.indexOf(uid)) &&
       m.status !== "Approved",
   );
+  requireState(
+    answer !== "no" ||
+      first < 0 ||
+      !(s.fixtures[first].x + s.fixtures[first].y),
+    "Your match has already started. Ask the organiser what to do.",
+  );
   if (!reserve && first >= 0 && fixtureDate(s, first) === date) {
-    const payment = s.payments?.find((p) => p.player === uid);
     if (answer === "yes") {
+      const payment = s.payments?.find((p) => p.player === uid);
       requireState(
         !payment || ["Received", "Refund requested"].includes(payment.state),
         "The organiser has already decided the refund. Contact them before changing your answer.",
@@ -143,12 +212,7 @@ export function answerDay(
       }
     } else {
       s.cantMakeIt = [...new Set([...(s.cantMakeIt ?? []), uid])];
-      if (payment?.state === "Received") {
-        payment.state = "Refund requested";
-        s.paid = s.paid.filter(
-          (n) => n !== s.entries.find((e) => e.player === uid)!.name,
-        );
-      }
+      requestRefund(s, uid);
       for (const swap of s.proposals ?? [])
         if (
           [swap.first, swap.second].includes(uid) &&
@@ -160,6 +224,10 @@ export function answerDay(
   ((s.answers ??= {})[date] ??= {})[uid] = answer;
   return true;
 }
+
+// True when a seated player said they would come. A reserve who was called up said so by standing by.
+export const coming = (s: State, date: string, uid: string) =>
+  ["yes", "standby"].includes(s.answers?.[date]?.[uid] ?? "");
 
 // Release one first-round place, retaining its identity for money and audit checks.
 function release(
@@ -188,12 +256,10 @@ function release(
     (m.empty ??= []).push(side);
     m[side] = "Vacant";
   }
-  const available = slots(s.format);
   const uid = s.reserves?.find((uid) => {
     const e = s.entries.find((e) => e.player === uid)!;
     return venue
-      ? s.reserveHere?.[date]?.includes(uid) &&
-          e.available.some((i) => available[i]?.date === date)
+      ? s.reserveHere?.[date]?.includes(uid) && freeOn(s, uid, date)
       : s.answers?.[date]?.[uid] === "standby" && e.available.includes(m.slot!);
   });
   if (uid) {
@@ -227,13 +293,39 @@ export function checkDay(s: State, date: string, at: number) {
   for (const [i, m] of s.fixtures.slice(0, roundSize(s.format, 0)).entries()) {
     if (fixtureDate(s, i) !== date || m.status !== "Scheduled") continue;
     for (const side of ["a", "b"] as const)
+      // A place that is already empty gets another chance of a reserve on standby.
+      // A player already checked in keeps the place, even after a late check.
       if (
-        !m.empty?.includes(side) &&
-        s.answers?.[date]?.[s.seats[m.seats[side === "a" ? 0 : 1]]] !== "yes"
+        m.empty?.includes(side) ||
+        (!coming(s, date, s.seats[m.seats[side === "a" ? 0 : 1]]) &&
+          s.attendance[m[side]] !== true)
       )
         release(s, i, side, date, false);
   }
   (s.completedChecks ??= []).push(date);
+}
+
+// At the final lock an unconfirmed place is lost. One silent player must never hold up everyone else.
+// A bye has nobody waiting on it, so its silent holder keeps the place. They still have to turn up.
+export function settleUnconfirmed(s: State, at: number) {
+  for (const [i, m] of s.fixtures.slice(0, roundSize(s.format, 0)).entries())
+    for (const side of ["a", "b"] as const) {
+      const uid = s.seats[m.seats[side === "a" ? 0 : 1]];
+      if (m.empty?.includes(side) || s.acknowledgements.includes(uid)) continue;
+      const date = fixtureDate(s, i);
+      const declined = s.declines?.includes(uid);
+      if (!declined && (!date || s.answers?.[date]?.[uid] === "yes"))
+        s.acknowledgements.push(uid);
+      else if (date) {
+        // The fee is only kept once this player's own answer time is over. Before that the organiser decides.
+        const paid = s.payments?.some(
+          (p) => p.player === uid && p.state === "Received",
+        );
+        if (paid && answerWindow(s, date).deadline >= at) requestRefund(s, uid);
+        release(s, i, side, date, false);
+      }
+    }
+  s.confirmed = s.acknowledgements.length;
 }
 
 // Venue reserves replace no-shows only in the first round, before the result is settled.

@@ -27,12 +27,14 @@ export async function prepareSeries(
     (action.kind !== "settleSeries" &&
       action.kind !== "create" &&
       JSON.stringify([
+        before.monday,
         before.fixtures,
         before.phase,
         before.pot,
         before.format.sponsors,
       ]) ===
         JSON.stringify([
+          after.monday,
           after.fixtures,
           after.phase,
           after.pot,
@@ -84,6 +86,7 @@ export async function prepareSeries(
   return {
     sid,
     hash,
+    carry: next.carry ?? 0,
     write() {
       tx.set(ref, { ...next, lastOperation: operation });
       tx.set(doc(db, "publicSeries/" + sid), publicData);

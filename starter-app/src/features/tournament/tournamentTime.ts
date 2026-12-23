@@ -6,7 +6,12 @@ import type { Desk } from "../../domain/desk";
 
 // Refresh the displayed timetable only at local boundaries. The organiser
 // independently checks the server timestamp of every submitted decision.
-export function useEventTime(d: Desk) {
+export function useEventTime(
+  d: Pick<
+    Desk,
+    "monday" | "format" | "phase" | "offers" | "confirmBy" | "dayChecks"
+  >,
+) {
   // The current time, updated when the next timetable boundary passes.
   const [now, setNow] = useState(Date.now);
 
@@ -22,7 +27,7 @@ export function useEventTime(d: Desk) {
       return;
 
     // Every moment that changes what the screen should show.
-    const c = calendar(d.monday);
+    const c = calendar(d.monday, d.format);
     const times = [
       c.priorityOpen,
       c.priorityClose + 1,
@@ -57,7 +62,7 @@ export function useEventTime(d: Desk) {
       clearTimeout(next);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [d.monday, d.phase, d.offers, d.confirmBy, d.dayChecks]);
+  }, [d.monday, d.format, d.phase, d.offers, d.confirmBy, d.dayChecks]);
 
   return now;
 }

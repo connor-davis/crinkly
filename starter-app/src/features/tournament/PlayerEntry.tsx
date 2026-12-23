@@ -8,14 +8,24 @@ import { Label } from "../../components/ui/label";
 import { Checkbox } from "../../components/ui/checkbox";
 import { Choice } from "../../components/Choice";
 import { timed } from "../../app/firebase";
+import { EntryTerms } from "./EntryTerms";
+import {
+  canAsk,
+  installedApp,
+  onApple,
+  recentlyDismissed,
+} from "../alerts/subscribe";
+import { termsVersion } from "../../domain/terms";
 import { playerName, type Desk } from "../../domain/desk";
 import { calendar } from "../../domain/calendar";
 import { weekDates } from "../../domain/week";
 import { dayName } from "../../domain/format";
+import { knockoutAgreement } from "../../domain/week";
 import { formatOf } from "../operations/OpsShared";
 import { deadline } from "../matches/matchTime";
 import { useEventTime } from "./tournamentTime";
 import type { Send } from "./tournamentShared";
+import { ContactOrganiser } from "./Community";
 
 // Entry screen for one player. Shows their current place, or the sign-up form if they have none.
 export function Entry({
@@ -35,7 +45,8 @@ export function Entry({
     [slots, setSlots] = useState<number[]>([]),
     [friday, setFriday] = useState(false),
     [preferred, prefer] = useState(""),
-    [release, ask] = useState(false);
+    [release, ask] = useState(false),
+    [agreed, agree] = useState(false);
 
   // Current time, and the deadlines that decide which buttons show.
   const now = useEventTime(d);
@@ -44,14 +55,21 @@ export function Entry({
   const dates = d.monday ? calendar(d.monday, format) : undefined;
   const expired = timed && !d.accepted && !!d.confirmBy && now > d.confirmBy;
   const closed = timed && !!dates && now >= dates.swapDeadline;
+  const over = ["Reconciliation", "Complete"].includes(d.phase);
 
   // Stop early if the tournament is cancelled or has ended for this player.
   if (d.phase === "Cancelled")
     return (
-      <p>
-        This tournament was cancelled. Contact the organiser about any entry
-        fee.
-      </p>
+      <>
+        <p>
+          This tournament was cancelled. If you paid, your receipt shows if your
+          fee is coming back. The organiser pays refunds by hand.
+        </p>
+        <Link to="/player/receipts" className="textLink">
+          See your receipts
+        </Link>
+        <ContactOrganiser />
+      </>
     );
   if (abandoned || d.phase === "Abandoned" || d.mySettlement)
     return <p>The competition ended without a title or prizes.</p>;
@@ -65,7 +83,9 @@ export function Entry({
           {expired
             ? "Offer expired · " + d.seat
             : d.seat
-              ? "Your qualifier · " + d.seat
+              ? (format.balanced && format.bracket === 8
+                  ? "Your quarter-final · "
+                  : "Your qualifier · ") + d.seat
               : d.phase === "Registration" || d.phase === "Draw review"
                 ? "Entry received. Waiting for the approved draw."
                 : d.declined
@@ -82,20 +102,33 @@ export function Entry({
             params={{ matchId: d.seat }}
             className="textLink"
           >
-            View qualifier <ChevronRight size={16} />
+            {format.balanced && format.bracket === 8
+              ? "View quarter-final"
+              : "View qualifier"}{" "}
+            <ChevronRight size={16} />
           </Link>
         )}
-        {d.reservePosition && (
+        {d.reservePosition && !over && (
           <p>
             Offers follow the reserve order and your availability. Check here
-            for a new offer before Sunday 18:00.
+            for a new offer before 18:00 the day before play.
+          </p>
+        )}
+        {!d.seat && over && (
+          <p>
+            Play has started and no place came up for you. Reserves still on the
+            list get priority entry to the next tournament.
           </p>
         )}
         {expired && (
-          <p role="status">
-            The confirmation deadline has passed. Contact the organiser before
-            travelling.
-          </p>
+          <>
+            <p role="status">
+              Your offer ran out at {deadline(d.confirmBy!)} SAST, so your place
+              may have gone to a reserve. Contact the organiser before you
+              travel.
+            </p>
+            <ContactOrganiser />
+          </>
         )}
         {d.confirmBy && !d.accepted && !expired && (
           <p>
@@ -123,9 +156,11 @@ export function Entry({
             <Link className="textLink" to="/player/receipts">
               Receipts and winnings <ChevronRight size={16} />
             </Link>
-            <Link className="textLink" to="/player/swaps">
-              Exchange qualifier times <ChevronRight size={16} />
-            </Link>
+            {!!dates?.slots.length && (
+              <Link className="textLink" to="/player/swaps">
+                Exchange qualifier times <ChevronRight size={16} />
+              </Link>
+            )}
             {d.phase === "Confirmation" &&
               !closed &&
               (!release ? (
@@ -193,7 +228,27 @@ export function Entry({
 
   // The sign-up form only opens during the registration phase.
   if (d.phase !== "Registration" || !dates)
-    return <p>Registration is closed.</p>;
+    return d.phase === "Setup" ? (
+      <>
+        <p>
+          Registration has not opened yet. Dates will appear on the Schedule
+          page.
+        </p>
+        <Link to="/schedule" className="textLink">
+          Schedule <ChevronRight size={16} />
+        </Link>
+      </>
+    ) : (
+      <>
+        <p>
+          Entries for this tournament are closed. Follow the matches on the
+          Bracket page.
+        </p>
+        <Link to="/bracket" className="textLink">
+          Bracket <ChevronRight size={16} />
+        </Link>
+      </>
+    );
 
   // Returning reserves get an earlier window than the public.
   const priority = d.priority && (!timed || now <= dates.priorityClose);
@@ -221,8 +276,38 @@ export function Entry({
   // The label of each qualifier slot, such as "Mon 17:00".
   const slotName = (i: number) => {
     const slot = dates.slots[i];
+    if (
+      dates.slots.some(
+        (other) =>
+          other.date !== slot.date &&
+          dayName(other.date) === dayName(slot.date),
+      )
+    )
+      return (
+        new Date(slot.at).toLocaleDateString("en-GB", {
+          timeZone: "Africa/Johannesburg",
+          weekday: "short",
+          day: "numeric",
+          month: "short",
+        }) +
+        " " +
+        slot.time
+      );
     return dayName(slot.date).slice(0, 3) + " " + slot.time;
   };
+
+  // The first thing still missing, shown under the button so it is clear why it is off.
+  const missing = offline
+    ? "You're offline. Reconnect to submit."
+    : !validName
+      ? "Enter a valid public name."
+      : dates.slots.length && !slots.length
+        ? "Pick at least one qualifier."
+        : !friday
+          ? "Tick the knockout check-in box."
+          : !agreed
+            ? "Tick the terms box."
+            : "";
 
   // The sign-up form for a player with no place yet.
   return (
@@ -236,8 +321,10 @@ export function Entry({
       )}
       <p>
         {priority
-          ? "Returning reserve priority · " + weekDates(d.monday).restWeek[0][0]
-          : "Public entries · " + weekDates(d.monday).restWeek[1][0]}{" "}
+          ? "Returning reserve priority · " +
+            weekDates(d.monday, format).restWeek[0][0]
+          : "Public entries · " +
+            weekDates(d.monday, format).restWeek[1][0]}{" "}
         SAST
       </p>
       <Label>
@@ -259,7 +346,11 @@ export function Entry({
         You can use a nickname. Anyone can see this name, your match times and
         scores on the bracket and schedule.
       </p>
-      <p>Choose every slot you can attend.</p>
+      <p>
+        {dates.slots.length
+          ? "Choose every slot you can attend."
+          : "All four players go straight to the semi-finals."}
+      </p>
       <div className="slotGrid">
         {dates.slots.map((_, i) => (
           <Label key={i} className="choice">
@@ -295,25 +386,42 @@ export function Entry({
           checked={friday}
           onCheckedChange={(v) => setFriday(v === true)}
         />
-        I can check in on {dayName(format.rounds[1].date)} by{" "}
-        {format.rounds[1].start}
+        {knockoutAgreement(format)}
       </Label>
+      <EntryTerms format={format} checked={agreed} onChange={agree} />
+      {onApple() && !installedApp() ? (
+        <p>
+          For reminders, add Crinkly to your Home Screen and open Alerts from
+          the installed app.
+        </p>
+      ) : canAsk() && !recentlyDismissed() ? (
+        <p>When you submit, you can allow match reminders. This is optional.</p>
+      ) : null}
       <Button
-        disabled={offline || !friday || !slots.length || !validName}
-        onClick={() =>
+        disabled={
+          offline ||
+          !friday ||
+          (!!dates.slots.length && !slots.length) ||
+          !validName ||
+          !agreed
+        }
+        onClick={() => {
+          agree(false);
           send({
             kind: "join",
             slots,
             name,
             knockouts: true,
+            terms: termsVersion,
             ...(preferred && slots.includes(Number(preferred))
               ? { preferred: Number(preferred) }
               : {}),
-          })
-        }
+          });
+        }}
       >
         Submit entry
       </Button>
+      {missing && <p role="status">{missing}</p>}
     </>
   );
 }

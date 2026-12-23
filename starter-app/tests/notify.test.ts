@@ -101,12 +101,23 @@ describe("saved devices", () => {
 });
 
 describe("when the next message is due", () => {
-  it("is noon the day before, then just after the answer deadline", () => {
+  it("wakes at noon and 18:00 SAST the day before, then just after the deadline", () => {
     const s = night();
     const { open, deadline } = answerWindow(s, s.monday);
+    const reminder = Date.parse("2027-02-07T18:00:00+02:00");
     expect(nextNotice([s], open - 5)).toBe(open);
-    expect(nextNotice([s], open)).toBe(deadline + 1);
+    expect(nextNotice([s], open)).toBe(reminder);
+    expect(nextNotice([s], reminder)).toBe(deadline + 1);
     expect(nextNotice([], 0)).toBeUndefined();
+  });
+
+  it("moves the reminder with the cutoff and skips it for a two-hour window", () => {
+    const s = night();
+    const { open } = answerWindow(s, s.monday);
+    s.format.answerBy = "19:30";
+    expect(nextNotice([s], open)).toBe(Date.parse("2027-02-07T17:30:00+02:00"));
+    s.format.answerBy = "14:00";
+    expect(nextNotice([s], open)).toBe(answerWindow(s, s.monday).deadline + 1);
   });
 });
 
@@ -146,6 +157,23 @@ describe("the push sender", () => {
       '{"title":"Hi"}',
       expect.objectContaining({ TTL: expect.any(Number) }),
     );
+  });
+
+  it("limits queued pushes to their remaining window and drops expired ones", async () => {
+    writeFileSync(file, JSON.stringify(pair()));
+    const push = pusher(file, "mailto:ops@example.test")!;
+    const now = vi.spyOn(Date, "now").mockReturnValue(10000);
+    try {
+      await push.send(device, "due", 13500);
+      await push.send(device, "expired", 9999);
+      expect(lib.sendNotification).toHaveBeenCalledExactlyOnceWith(
+        device,
+        "due",
+        { TTL: 3, timeout: 10_000 },
+      );
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("passes the push service's refusal on, so a dead device can be found", async () => {

@@ -297,3 +297,75 @@ it("runs overdue day checks and cutoffs once, publishes receipts, and keeps new 
     await env.cleanup();
   }
 }, 45000);
+
+// An unexpected fault in one request is rejected on its own, so it never blocks the queue.
+it("rejects a request that throws an unexpected error instead of pausing the queue", async () => {
+  const env = await initializeTestEnvironment({
+    projectId: "demo-crinkly-timetable",
+    firestore: {
+      host: "127.0.0.1",
+      port: 18588,
+      rules: workerRules(readFileSync("firestore.rules", "utf8")),
+    },
+  });
+  const { fixtures: _gone, ...broken } = night(0, 0, "2026-12-07");
+  const machine = env
+    .authenticatedContext("queue-worker", {
+      crinklyProcessor: true,
+      firebase: { sign_in_provider: "custom", identities: {} },
+    })
+    .firestore() as unknown as Firestore;
+  let stop = () => {};
+  try {
+    await env.clearFirestore();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      const batch = db.batch();
+      batch.set(db.doc("internal/processor"), {
+        enabled: true,
+        uid: "queue-worker",
+      });
+      batch.set(db.doc(tournamentPath(broken.id)), broken);
+      batch.set(db.doc("requests/queue-worker"), {
+        uid: "queue-worker",
+        role: "organiser",
+        id: randomUUID(),
+        week: broken.monday,
+        tournament: broken.id,
+        revision: broken.revision,
+        action: { kind: "dayCheck", date: broken.monday },
+        at: new Date(),
+        pendingAt: new Date(),
+      });
+      await batch.commit();
+    });
+    const messages: string[] = [];
+    stop = supervise(
+      machine,
+      { worker: "queue-worker" },
+      false,
+      (message) => message && messages.push(message),
+    );
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(Error("not rejected")), 15000);
+      const detach = onSnapshot(
+        doc(machine, "requests/queue-worker"),
+        (snap) => {
+          if (snap.get("error") && !snap.get("pendingAt")) {
+            clearTimeout(timeout);
+            detach();
+            resolve();
+          }
+        },
+      );
+    });
+    const handled = await getDocFromServer(
+      doc(machine, "requests/queue-worker"),
+    );
+    expect(handled.get("error")).toMatch(/could not be processed/);
+    expect(messages).toEqual([]);
+  } finally {
+    stop();
+    await env.cleanup();
+  }
+}, 45000);

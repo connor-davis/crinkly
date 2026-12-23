@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import { Card } from "../../components/ui/card";
 import { sortTournaments, type Tournament } from "../../app/tournaments";
+import { eventPrizes } from "../../domain/desk";
 import { weekDates } from "../../domain/week";
 
 // Shows the tournaments in date order. Nothing is shown until one exists.
@@ -22,25 +23,46 @@ export function TournamentList({
     <Card className="settingPanel">
       <h2>All tournaments</h2>
       <ul className="grid gap-2">
-        {sorted.map((t) => (
-          <li key={t.id}>
-            <Link
-              to="/organiser/tournament"
-              search={{ t: t.id }}
-              aria-current={t.id === selected ? "true" : undefined}
-              className="flex min-h-11 items-center justify-between gap-3"
-            >
-              <span>
-                <strong>{t.name ?? "Tournament"}</strong>
-                <small>
-                  {" "}
-                  · {weekDates(t.monday!, t.format).range} · {t.phase}
-                </small>
-              </span>
-              <ChevronRight size={16} aria-hidden />
-            </Link>
-          </li>
-        ))}
+        {sorted.map((t) => {
+          const carry =
+            t.phase === "Complete" &&
+            t.format &&
+            t.pot !== undefined &&
+            !t.series
+              ? eventPrizes(
+                  t.pot,
+                  t.format.split,
+                  t.matches.at(-1),
+                  t.format.sponsors,
+                  t.format.fee,
+                  t.format.carryIn,
+                ).carry
+              : 0;
+          return (
+            <li key={t.id}>
+              <Link
+                to="/organiser/tournament"
+                search={{ t: t.id }}
+                aria-current={t.id === selected ? "true" : undefined}
+                className="flex min-h-11 items-center justify-between gap-3"
+              >
+                <span>
+                  <strong>{t.name ?? "Tournament"}</strong>
+                  <small>
+                    {" "}
+                    · {weekDates(t.monday!, t.format).range} · {t.phase}
+                  </small>
+                  {carry > 0 && (
+                    <small className="gold block">
+                      Returned to prize fund · R{carry}
+                    </small>
+                  )}
+                </span>
+                <ChevronRight size={16} aria-hidden />
+              </Link>
+            </li>
+          );
+        })}
       </ul>
     </Card>
   );

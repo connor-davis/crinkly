@@ -1,8 +1,15 @@
+import { Banner, useSelectedEvent } from "../features/tournament/Banner";
+import { ClubEmpty } from "../components/ClubEmpty";
 // The championship overview page, with its progress, next fixtures, road, and prize panels.
 import { useContext } from "react";
 import { Link } from "@tanstack/react-router";
 import { z } from "zod";
-import { ArrowRight, CalendarDays, ChevronRight } from "lucide-react";
+import {
+  ArrowLeftRight,
+  ArrowRight,
+  CalendarDays,
+  ChevronRight,
+} from "lucide-react";
 import { Button } from "../components/ui/button";
 import { OverviewDayCheck } from "../features/tournament/DayCheckCard";
 import { Account } from "../features/account/Account";
@@ -13,11 +20,13 @@ import { Week } from "../domain/week";
 import {
   bestOf,
   dayName,
+  fieldSize,
   roundSize,
   slots,
   stages,
   type Format,
 } from "../domain/format";
+import { knockoutCheckIns } from "../domain/week";
 import { eventPath } from "./paths";
 import { useRecord } from "./firebase";
 import { areas, type Match } from "./model";
@@ -36,7 +45,7 @@ function Progress({ matches }: { matches: Match[] }) {
         </strong>
       </div>
       <svg
-        viewBox="0 0 300 16"
+        viewBox={`0 0 ${Math.max(1, matches.length) * 20} 16`}
         width="100%"
         role="img"
         aria-label={count + " of " + matches.length + " matches approved"}
@@ -61,7 +70,7 @@ function Progress({ matches }: { matches: Match[] }) {
         ))}
       </svg>
       <div className="progressTop">
-        <small>Qualifiers</small>
+        <small>First round</small>
         <small>Final</small>
       </div>
     </section>
@@ -108,20 +117,6 @@ function NextUp({ matches }: { matches: Match[] }) {
     </section>
   );
 }
-
-// The qualifier days as "Mon – Thu", and the kickoff times of one day as "17:00 & 18:30".
-const short = (date: string) => dayName(date).slice(0, 3);
-const qualifierDays = (f: Format) => {
-  const days = f.rounds[0].days ?? [f.rounds[0].date];
-  return days.length > 1
-    ? short(days[0]) + " – " + short(days[days.length - 1])
-    : short(days[0]);
-};
-const qualifierTimes = (f: Format) =>
-  slots(f)
-    .filter((s) => s.date === f.rounds[0].date)
-    .map((s) => s.time)
-    .join(" & ");
 
 // The rounds from qualifiers to the final, with player counts and match lengths.
 function Road({ format }: { format: Format }) {
@@ -175,7 +170,13 @@ const prizeSummary = z.object({
 
 // The prize panel. Shows the projected pot while the event runs, or the final prize chart.
 function CurrentPrizes() {
-  const { phase, monday, matches, tournament } = useContext(publicBoard);
+  const {
+    phase,
+    monday,
+    matches,
+    tournament,
+    pot: publishedPot,
+  } = useContext(publicBoard);
   const { role } = useContext(session);
 
   const final = matches?.find(
@@ -204,7 +205,14 @@ function CurrentPrizes() {
   );
 
   if (abandoned) return <PrizeChart final={final} />;
-  if (!active) return <PrizeChart />;
+  if (phase === "Cancelled") return null;
+  if (!active)
+    return (
+      <PrizeChart
+        currentPot={phase === "Complete" ? publishedPot : undefined}
+        final={final}
+      />
+    );
 
   // The pot is the summary value, or a fallback read from the older organiser record.
   const pot =
@@ -225,8 +233,9 @@ function CurrentPrizes() {
 
 // The championship overview: the cover, the live match, the bracket, and a side rail with progress, fixtures, leaderboard and prizes.
 export function Championship() {
+  const event = useSelectedEvent();
   const { range, scheduled } = useContext(Week);
-  const { phase, format } = useContext(publicBoard);
+  const { phase, format, name, tournaments } = useContext(publicBoard);
   const { role, installed, installError, uid } = useContext(session);
 
   if (installed === undefined)
@@ -256,6 +265,21 @@ export function Championship() {
   return (
     <WithMatches>
       {(matches) => {
+        if (!scheduled && !matches.length && role !== "organiser")
+          return (
+            <div className="overview">
+              <div className="boardMain">
+                <ClubEmpty>
+                  <Link to="/rules" className="textLink">
+                    Playing rules <ArrowRight size={16} />
+                  </Link>
+                </ClubEmpty>
+              </div>
+              <aside className="dashboardRail">
+                <Leaderboard compact />
+              </aside>
+            </div>
+          );
         const current = matches.find((m) => m.status === "Provisional");
         const abandoned = matches.some(
           (m) => m.id === "Final" && m.outcome === "Vacancy",
@@ -263,70 +287,90 @@ export function Championship() {
         return (
           <div className="overview">
             <div className="boardMain">
-              <section className="cover">
+              <section className="cover eventCover">
+                <Banner event={event} />
                 <div className="coverCopy">
                   <span>
                     <CalendarDays size={16} />
                     {scheduled ? range : "Dates to be announced"}
                   </span>
-                  <h1>
-                    Pool
-                    <br />
-                    Championship
+                  <h1 className="wrap-anywhere">
+                    {name || (
+                      <>
+                        Pool
+                        <br />
+                        Championship
+                      </>
+                    )}
                   </h1>
                   <p>
-                    Crinkly Waterfall <i /> {format.places} players <i />{" "}
+                    Crinkly Waterfall <i />{" "}
+                    {scheduled && (
+                      <>
+                        {fieldSize(format, matches)} players <i />
+                      </>
+                    )}{" "}
                     Singles
                   </p>
                 </div>
-              </section>
-              {role === "player" && <OverviewDayCheck />}
-              {current && <Live m={current} />}
-              {!current && (
-                <div className="eventCall">
-                  <div>
-                    <strong>
-                      {phase === "Cancelled"
-                        ? "Tournament cancelled"
-                        : abandoned || phase === "Abandoned"
-                          ? "Tournament abandoned · No title or prizes"
-                          : phase === "Complete" || phase === "Reconciliation"
-                            ? "Champion · " + champion(matches)
-                            : phase === "Playing"
-                              ? "Tournament in progress"
-                              : phase === "Confirmation"
-                                ? "Draw published"
-                                : phase === "Registration"
-                                  ? "Registration"
-                                  : phase === "Draw review"
-                                    ? "Draw under review"
-                                    : role === "organiser"
-                                      ? "Plan the next championship"
-                                      : "Next tournament"}
-                    </strong>
-                    <p>
-                      {!phase
-                        ? role === "organiser"
-                          ? "Choose a Monday to set the week’s fixtures."
-                          : "Dates will be announced here."
-                        : phase === "Registration"
-                          ? "Select every qualifier you can attend."
-                          : phase === "Confirmation"
-                            ? "Check your pairing and confirm your place."
-                            : scheduled
-                              ? range
-                              : "Crinkly Waterfall"}
-                    </p>
-                  </div>
-                  <Button asChild>
-                    <Link to={destination}>
-                      {next}
-                      <ArrowRight size={16} />
+                {(tournaments?.length ?? 0) > 1 && (
+                  <Button asChild variant="outline">
+                    <Link to="/bracket" search={{ t: undefined }}>
+                      <ArrowLeftRight />
+                      Switch tournament
                     </Link>
                   </Button>
-                </div>
+                )}
+                {current && <Live m={current} />}
+                {!current && (
+                  <div className="eventCall">
+                    <div>
+                      <strong>
+                        {phase === "Cancelled"
+                          ? "Tournament cancelled"
+                          : abandoned || phase === "Abandoned"
+                            ? "Tournament abandoned · No title or prizes"
+                            : phase === "Complete" || phase === "Reconciliation"
+                              ? "Champion · " + champion(matches)
+                              : phase === "Playing"
+                                ? "Tournament in progress"
+                                : phase === "Confirmation"
+                                  ? "Draw published"
+                                  : phase === "Registration"
+                                    ? "Registration"
+                                    : phase === "Draw review"
+                                      ? "Draw under review"
+                                      : role === "organiser"
+                                        ? "Plan the next championship"
+                                        : "Next tournament"}
+                      </strong>
+                      <p>
+                        {!phase
+                          ? role === "organiser"
+                            ? "Pick dates to set the tournament fixtures."
+                            : "Dates will be announced here."
+                          : phase === "Registration"
+                            ? "Select every qualifier you can attend."
+                            : phase === "Confirmation"
+                              ? "Check your pairing and confirm your place."
+                              : scheduled
+                                ? range
+                                : "Crinkly Waterfall"}
+                      </p>
+                    </div>
+                    <Button asChild>
+                      <Link to={destination}>
+                        {next}
+                        <ArrowRight size={16} />
+                      </Link>
+                    </Button>
+                  </div>
+                )}
+              </section>
+              {role === "player" && <OverviewDayCheck />}
+              {scheduled && phase !== "Cancelled" && !matches.length && (
+                <Road format={format} />
               )}
-              {!matches.length && <Road format={format} />}
               {matches.length > 0 && (
                 <Bracket
                   matches={matches}
@@ -343,18 +387,32 @@ export function Championship() {
               {matches.length > 0 && <Progress matches={matches} />}
               {matches.length ? (
                 <NextUp matches={matches} />
-              ) : (
+              ) : !scheduled || phase === "Cancelled" ? null : (
                 <section className="upNext eventFacts">
                   <h2>Playing schedule</h2>
                   <dl>
-                    <div>
-                      <dt>{qualifierDays(format)} · Qualifiers</dt>
-                      <dd>{qualifierTimes(format)}</dd>
-                    </div>
-                    <div>
-                      <dt>{dayName(format.rounds[1].date)} · Check-in</dt>
-                      <dd>{format.rounds[1].start} sharp</dd>
-                    </div>
+                    {Array.from(new Set(slots(format).map((s) => s.date))).map(
+                      (date) => (
+                        <div key={date}>
+                          <dt>
+                            {dayName(date).slice(0, 3)} {Number(date.slice(8))}{" "}
+                            · {format.rounds[0].name}
+                          </dt>
+                          <dd>
+                            {slots(format)
+                              .filter((s) => s.date === date)
+                              .map((s) => s.time)
+                              .join(" & ")}
+                          </dd>
+                        </div>
+                      ),
+                    )}
+                    {knockoutCheckIns(format).map(({ date, label, start }) => (
+                      <div key={date}>
+                        <dt>{label} · Check-in</dt>
+                        <dd>{start} sharp</dd>
+                      </div>
+                    ))}
                     <div>
                       <dt>Entry per player</dt>
                       <dd>
@@ -368,7 +426,7 @@ export function Championship() {
                 </section>
               )}
               <Leaderboard compact />
-              <CurrentPrizes />
+              {scheduled && <CurrentPrizes />}
             </aside>
           </div>
         );

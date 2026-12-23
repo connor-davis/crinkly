@@ -15,18 +15,18 @@
 
 /* Theme colours: the gold accent and the dark surface colours that Tailwind uses. */
 @theme {
-  --color-primary: #e7be55;
+  --color-primary: #efc66f;
   --color-primary-foreground: #121212;
-  --color-card: #1b1c1f;
+  --color-card: #1d1d20;
   --color-card-foreground: #f5f5f5;
-  --color-background: #121315;
+  --color-background: #101011;
   --color-foreground: #f5f5f5;
   --color-muted: #26272a;
   --color-muted-foreground: #bec0c5;
   --color-secondary: #2c2d30;
   --color-secondary-foreground: #f5f5f5;
-  --color-border: #000;
-  --color-input: #000;
+  --color-border: #2d2d30;
+  --color-input: #525257;
   --color-ring: #edca72;
   --color-accent: #343538;
   --color-accent-foreground: #fafafa;
@@ -96,6 +96,12 @@ button:not(:disabled) {
   white-space: nowrap;
   text-overflow: ellipsis;
   min-width: 0;
+}
+.tournamentPicker [data-slot="select-value"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+  text-wrap: balance;
 }
 [data-slot="select-content"] {
   width: var(--radix-select-trigger-width);
@@ -184,9 +190,25 @@ button:not(:disabled) {
 [data-slot="select-item"][data-state="checked"] {
   color: var(--color-primary);
 }
-[data-slot="checkbox"][data-state="unchecked"] {
-  background: #41434a;
-  border-color: var(--color-border);
+/* The label is the touch target. Keep the indicator square even in a wrapping row. */
+label:has(> [data-slot="checkbox"]) {
+  min-height: 44px;
+  cursor: pointer;
+}
+[data-slot="checkbox"]:is(
+  [data-state="unchecked"],
+  [data-state="indeterminate"]
+) {
+  background: var(--color-background);
+  border-color: #89898e;
+  color: var(--color-primary);
+}
+[data-slot="checkbox"][data-state="checked"] {
+  border-color: var(--color-primary);
+}
+[data-slot="checkbox"]:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
 }
 
 /* Skip link inside form controls: the same hidden-link style, for skip links placed in these controls. */

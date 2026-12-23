@@ -1,8 +1,16 @@
 // Shared tournament type and desk-state checks used by several screens.
+import { z } from "zod";
 import type { Action, Desk } from "../../domain/desk";
 
 // Function type for sending an action to the desk server.
 export type Send = (a: Action) => void;
+
+// Plain words for a failed request. Raw database and validation text is never shown.
+export function plainError(e: unknown) {
+  return e instanceof Error && !(e instanceof z.ZodError) && !("code" in e)
+    ? e.message
+    : "Could not confirm the update. Check your connection and the latest state before trying again.";
+}
 
 // True when an incident has no organiser decision yet.
 export function openIncidents(d: Desk) {

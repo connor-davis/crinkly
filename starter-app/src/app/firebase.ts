@@ -1,9 +1,11 @@
 // Firebase setup: the app connection, sign-in, the database, and the live data hook.
 import { initializeApp } from "firebase/app";
 import {
+  browserLocalPersistence,
   browserSessionPersistence,
   initializeAuth,
   connectAuthEmulator,
+  setPersistence,
 } from "firebase/auth";
 import {
   connectFirestoreEmulator,
@@ -90,10 +92,45 @@ const app = initializeApp(
   hosted || test ? "[DEFAULT]" : "crinkly-local-setup",
 );
 
-// Sign-in. Users stay signed in only until the browser tab closes.
+// Sign-in. It ends when the browser tab closes, except for staff. See rememberStaff.
 export const auth = initializeAuth(app, {
-  persistence: browserSessionPersistence,
+  persistence: [browserSessionPersistence, browserLocalPersistence],
 });
+
+// Staff stay signed in on their phone, so a closed tab never locks them out during a match.
+let remembered = false;
+export async function rememberStaff(staff: boolean) {
+  remembered = false;
+  await setPersistence(
+    auth,
+    staff ? browserLocalPersistence : browserSessionPersistence,
+  );
+  remembered = staff;
+}
+
+// Tabs of a remembered account share one sign-in. When another tab signs out or changes account, this one
+// starts again from what is stored. Otherwise its next refresh would sign the old account back in.
+export function followOtherTabs() {
+  const check = () => {
+    if (!remembered || !auth.currentUser) return;
+    const { apiKey } = auth.app.options;
+    const stored = localStorage.getItem(
+      "firebase:authUser:" + apiKey + ":" + auth.app.name,
+    );
+    if (!stored || JSON.parse(stored).uid !== auth.currentUser.uid)
+      location.reload();
+  };
+  // Only when the tab comes back into view. A closing tab in Firefox can no longer read storage.
+  const shown = () => {
+    if (!document.hidden) check();
+  };
+  window.addEventListener("storage", check);
+  document.addEventListener("visibilitychange", shown);
+  return () => {
+    window.removeEventListener("storage", check);
+    document.removeEventListener("visibilitychange", shown);
+  };
+}
 
 // Local builds sign in through the local auth emulator, not real accounts.
 if (!hosted)

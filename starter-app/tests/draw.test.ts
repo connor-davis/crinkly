@@ -4,8 +4,19 @@ import {
   calendar,
   eligibility,
   confirmationDeadline,
+  regulation,
+  times,
 } from "../src/domain/calendar";
 import { allocate, nextReserve } from "../src/domain/draw";
+import {
+  addDays,
+  checkFormat,
+  defaultFormat,
+  feedersOf,
+  fits,
+  slots,
+  stages,
+} from "../src/domain/format";
 
 // A fixed Monday, so every date in these tests stays the same.
 const c = calendar("2027-02-08");
@@ -22,6 +33,96 @@ const entries = Array.from({ length: 20 }, (_, i) => ({
 }));
 // Shortcut: run the draw on the given entries (all twenty by default).
 const draw = (e = entries) => allocate(c, e, new Set(), new Map(), []);
+
+describe("balanced tournament dates", () => {
+  function plan(n: number, places = 16) {
+    const f = defaultFormat(c.monday);
+    f.balanced = true;
+    f.places = places;
+    f.rounds[0].days = Array.from({ length: n }, (_, i) =>
+      addDays(c.monday, i),
+    );
+    f.rounds[0].tables = 2;
+    f.rounds[0].start = "10:00";
+    for (const round of f.rounds.slice(1)) round.date = addDays(c.monday, n);
+    return f;
+  }
+  it("redistributes matches around a short evening and uses the right match clock", () => {
+    const f = plan(3);
+    const date = f.rounds[0].date;
+    const day = {
+      date,
+      start: "14:00",
+      finish: "14:30",
+      tables: 1,
+      minutes: 30,
+    };
+    f.rounds[0].settings = [day];
+    const event = calendar(date, checkFormat(f, date));
+    expect(
+      f.rounds[0].days!.map((d) =>
+        event.slots
+          .filter((s) => s.date === d)
+          .reduce((n, s) => n + s.matches, 0),
+      ),
+    ).toEqual([1, 4, 3]);
+    expect(times(event, 4, { slot: 0 }).end).toBe(event.slots[0].at + 1800000);
+    expect(regulation(event, 4, event.slots[0].at, { slot: 0 }).minutes).toBe(
+      20,
+    );
+    expect(allocate(event, entries, new Set(), new Map(), []).complete).toBe(
+      true,
+    );
+    for (const invalid of [
+      [day, day],
+      [{ ...day, date: addDays(date, 5) }],
+      [{ ...day, minutes: 50 }],
+    ]) {
+      f.rounds[0].settings = invalid;
+      expect(() => checkFormat(f, date)).toThrow();
+    }
+  });
+  it("spreads eight matches over one to eight dates, including partial tables", () => {
+    for (let n = 1; n <= 8; n++) {
+      const f = checkFormat(plan(n), c.monday);
+      const event = calendar(c.monday, f);
+      const result = allocate(event, entries, new Set(), new Map(), []);
+      expect(result.complete).toBe(true);
+      expect(result.matches).toHaveLength(8);
+      const counts = f.rounds[0].days!.map(
+        (date) =>
+          result.matches.filter((m) => event.slots[m.slot].date === date)
+            .length,
+      );
+      expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1);
+      expect(Math.min(...counts)).toBeGreaterThan(0);
+      if (n === 3) expect(counts).toEqual([3, 3, 2]);
+      for (const [i, slot] of event.slots.entries())
+        expect(result.matches.filter((m) => m.slot === i)).toHaveLength(
+          slot.matches,
+        );
+    }
+    expect(() => checkFormat(plan(9), c.monday)).toThrow(/at most 8/);
+    const short = plan(1);
+    short.rounds[0].start = "17:00";
+    expect(fits(short, 16).join(" ")).toContain("only have room for 4");
+  });
+  it("keeps four quarter-finals, two semis and a final, splitting byes across the bracket", () => {
+    const f = checkFormat(plan(4, 12), c.monday);
+    expect(slots(f)).toHaveLength(4);
+    expect(stages(f).map((r) => r.ids.length)).toEqual([8, 4, 2, 1]);
+    const pairs = stages(f)[1].ids.map((id) => feedersOf(f, id));
+    expect(new Set(pairs.flat()).size).toBe(8);
+    for (const pair of pairs)
+      expect(pair.filter((id) => Number(id.slice(1)) <= 4)).toHaveLength(1);
+    expect(() => checkFormat(plan(5, 12), c.monday)).toThrow(/at most 4/);
+    const split = stages(plan(8))[0].ids;
+    for (let i = 1; i <= 8; i += 2)
+      expect(split.slice(0, 4).includes("Q" + i)).not.toBe(
+        split.slice(0, 4).includes("Q" + (i + 1)),
+      );
+  });
+});
 
 // Tests for the calendar and its play windows.
 describe("calendar", () => {
@@ -66,8 +167,7 @@ describe("calendar", () => {
       c.knockouts.map((k) => new Date(k.at).toISOString().slice(11, 16)),
     ).toEqual(["15:30", "16:10", "16:50", "17:30", "18:10", "18:55", "19:40"]);
 
-    // Only a Monday can start the calendar.
-    expect(() => calendar("2027-02-09")).toThrow();
+    expect(calendar("2027-02-09").start).toBe(c.start + 86400000);
     expect(eligibility(c, c.priorityClose, true)).toBe("priority");
     expect(eligibility(c, c.publicOpen, true)).toBe("public");
     expect(() => eligibility(c, c.priorityClose + 1, true)).toThrow();

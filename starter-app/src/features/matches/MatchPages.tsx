@@ -1,5 +1,13 @@
 // Match schedule, match detail and playing rules pages, with their filters and status badges.
-import { bestOf, ids, roundOf, type Format } from "../../domain/format";
+import {matchDay} from '../../domain/format';
+import {
+  bestOf,
+  ids,
+  roundOf,
+  scheduledDate,
+  settingsFor,
+  type Format,
+} from "../../domain/format";
 import { publicBoard } from "../../app/sessionContext";
 import { Week, PublicView } from "../../domain/week";
 import { useContext, useId } from "react";
@@ -101,19 +109,19 @@ export function Schedule({ matches }: { matches: Match[] }) {
   // Filter choices. "all" means no filter.
   const [day, setDay] = useState("all");
   const [round, setRound] = useState("all");
-  const { dates, range } = useContext(Week);
+  const { dates } = useContext(Week);
   const { format } = useContext(publicBoard);
   const rounds = roundNames(format);
 
   // Keep only the days and fixtures that match the filters, in time order.
   const groups = dates
-    .filter((date) => day === "all" || day === date.day)
+    .filter((date) => day === "all" || day === date.iso)
     .map((date) => ({
       ...date,
       fixtures: matches
         .filter(
           (match) =>
-            match.day === date.day &&
+            scheduledDate(format, match) === date.iso &&
             (round === "all" || rounds[roundIndex(format, match.id)] === round),
         )
         .sort(
@@ -130,13 +138,16 @@ export function Schedule({ matches }: { matches: Match[] }) {
     <div className="mp-page">
       <div className="mp-heading">
         <div>
-          <p className="mp-kicker">
-            <CalendarDays size={16} aria-hidden="true" /> {range}
-          </p>
           <h1>Match Schedule</h1>
           <p className="mp-subtitle">
-            {tablesOf(Math.max(...format.rounds.map((r) => r.tables)))} ·
-            Johannesburg time (SAST)
+            {tablesOf(
+              Math.max(
+                ...format.rounds.flatMap((r) =>
+                  (r.days ?? [r.date]).map((day) => settingsFor(r, day).tables),
+                ),
+              ),
+            )}{" "}
+            · Johannesburg time (SAST)
           </p>
         </div>
         <Button asChild variant="outline">
@@ -160,16 +171,20 @@ export function Schedule({ matches }: { matches: Match[] }) {
           >
             <span>All dates</span>
             <b>
-              {Number(dates[0].date)}–{Number(dates.at(-1)!.date)}
+              {Number(dates[0].date)}
+              {dates[0].month === dates.at(-1)!.month
+                ? ""
+                : " " + dates[0].month}
+              –{Number(dates.at(-1)!.date)} {dates.at(-1)!.month}
             </b>
           </Button>
           {dates.map((date) => (
             <Button
               variant="plain"
               type="button"
-              key={date.day}
-              onClick={() => setDay(date.day)}
-              aria-pressed={day === date.day}
+              key={date.iso}
+              onClick={() => setDay(date.iso)}
+              aria-pressed={day === date.iso}
             >
               <span>{date.day.slice(0, 3)}</span>
               <b>{date.date}</b>
@@ -196,14 +211,14 @@ export function Schedule({ matches }: { matches: Match[] }) {
 
       {groups.length > 0 ? (
         <div className="mp-schedule">
-          {groups.map(({ day: groupDay, date, month, fixtures }) => (
+          {groups.map(({ day: groupDay, date, month, fixtures, iso }) => (
             <section
               className="mp-day"
-              key={groupDay}
-              aria-labelledby={`mp-day-${date}`}
+              key={iso}
+              aria-labelledby={`mp-day-${iso}`}
             >
               <div className="mp-day-heading">
-                <h2 id={`mp-day-${date}`}>
+                <h2 id={`mp-day-${iso}`}>
                   {groupDay}{" "}
                   <span>
                     {Number(date)} {month}
@@ -292,13 +307,15 @@ export function MatchDetail({
   const r = roundIndex(format, match.id);
   const round = roundNames(format)[r];
   const final = match.id === "Final";
-  const date = dates.find((date) => date.day === match.day);
+  const date = dates.find((date) => date.iso === scheduledDate(format, match));
   const qualifier = r === 0;
   const bye = match.outcome === "Bye";
   // Later rounds check in half an hour before the round starts.
   const arrival = qualifier
     ? arrivalDeadline(match.time)
-    : format.rounds[r].start;
+    : match.startsAt === undefined
+      ? matchDay(format, ids(format).indexOf(match.id)).start
+      : match.time;
   const scored =
     match.status !== "Scheduled" &&
     match.outcome !== "Vacancy" &&
@@ -403,7 +420,14 @@ export function MatchDetail({
             <dd>
               {bye
                 ? "Bye"
-                : match.time + " SAST · " + tablesOf(format.rounds[r].tables)}
+                : match.time +
+                  " SAST · " +
+                  tablesOf(
+                    settingsFor(
+                      format.rounds[r],
+                      scheduledDate(format, match) ?? format.rounds[r].date,
+                    ).tables,
+                  )}
             </dd>
           </div>
           <div>
@@ -558,6 +582,12 @@ export function PlayingRules({ role }: { role?: Role }) {
           </Button>
         )}
       </div>
+      {!edition && (
+        <p>
+          These are the club defaults. Check More info on your tournament for
+          its fee, dates and race lengths.
+        </p>
+      )}
       <div className="bookLayout">
         <nav aria-label="Rulebook contents">
           {official && (

@@ -1,4 +1,4 @@
-// Competition week plan and Monday date picker, with the Monday validation rule.
+// Tournament dates and registration windows in Johannesburg time.
 import { useState } from "react";
 import { CalendarDays, ChevronDown } from "lucide-react";
 import { Button } from "../../components/ui/button";
@@ -8,9 +8,9 @@ import {
   PopoverTrigger,
   PopoverContent,
 } from "../../components/ui/popover";
-import { calendar } from "../../domain/calendar";
+
 import type { Format } from "../../domain/format";
-import { upcomingMonday, weekDates } from "../../domain/week";
+import { weekDates } from "../../domain/week";
 
 // Lists the key dates for the chosen competition week.
 export function WeekPlan({
@@ -39,44 +39,30 @@ export function WeekPlan({
   );
 }
 
-// Finds the earliest Monday a new week can start on, after the previous week's rest.
-export function firstMonday(previous: string) {
-  const earliest = upcomingMonday();
-  if (!previous) return earliest;
-
-  // Add 2 hours to the earliest date so timezone rounding cannot push it back a day.
-  const next = new Date(calendar(previous).nextEarliest + 7200000)
-    .toISOString()
-    .slice(0, 10);
-  return next > earliest ? next : earliest;
-}
-
-// Date box with a calendar popup that only allows valid competition Mondays.
-export function MondayPicker({
-  value,
-  previous,
+// Use civil date parts so a browser in another timezone cannot move a selection.
+export function DatePicker({
   label,
+  value,
+  minimum,
+  maximum,
   onChange,
 }: {
-  value: string;
-  previous: string;
   label: string;
-  onChange: (s: string) => void;
+  value: string;
+  minimum: string;
+  maximum?: string;
+  onChange: (date: string) => void;
 }) {
-  // Whether the calendar popup is open.
   const [open, setOpen] = useState(false);
-
-  // Calendar cells represent civil dates. Keep local date parts intact in every browser zone.
-  const selected = new Date(value + "T12:00:00");
-  const min = new Date(firstMonday(previous) + "T00:00:00");
-
-  // Turns a date into a readable English string, such as 5 January 2027.
-  const format = (date: Date) =>
-    date.toLocaleDateString("en-GB", {
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-    });
+  const selected = value ? new Date(value + "T12:00:00") : undefined;
+  const min = new Date(minimum + "T00:00:00");
+  const max = maximum ? new Date(maximum + "T23:59:59") : undefined;
+  const display = selected?.toLocaleDateString("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }) ?? "Select date";
   return (
     <div className="weekPicker">
       <span>{label}</span>
@@ -85,28 +71,29 @@ export function MondayPicker({
           <Button
             variant="outline"
             type="button"
-            aria-label={label + ", " + format(selected)}
+            aria-label={label + ", " + display}
           >
             <CalendarDays aria-hidden />
-            {format(selected)}
+            {display}
             <ChevronDown aria-hidden className="ml-auto" />
           </Button>
         </PopoverTrigger>
         <PopoverContent
           align="start"
-          aria-label="Choose a competition Monday"
+          aria-label={"Choose " + label.toLowerCase()}
           collisionPadding={10}
           className="calendarPanel"
         >
           <Calendar
             mode="single"
-            defaultMonth={selected}
+            defaultMonth={selected??min}
             startMonth={min}
+            endMonth={max}
             selected={selected}
             required
             weekStartsOn={1}
             autoFocus
-            disabled={[{ before: min }, { dayOfWeek: [0, 2, 3, 4, 5, 6] }]}
+            disabled={[{ before: min }, ...(max ? [{ after: max }] : [])]}
             onSelect={(date) => {
               onChange(
                 [
@@ -118,20 +105,8 @@ export function MondayPicker({
               setOpen(false);
             }}
           />
-          <p>
-            Choose a Monday from {format(min)} to allow a full{" "}
-            {previous ? "rest and registration" : "registration"} week.
-          </p>
         </PopoverContent>
       </Popover>
     </div>
-  );
-}
-
-// Checks the text is a real YYYY-MM-DD date that falls on a Monday.
-export function validMonday(value: string) {
-  return (
-    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-    new Date(value + "T00:00:00Z").getUTCDay() === 1
   );
 }

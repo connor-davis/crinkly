@@ -125,6 +125,7 @@
   background: #303134;
 }
 .boutHead {
+  border-bottom: 1px solid #ffffff18;
   padding: 0 10px;
   height: 23px;
   background: #1c1d1f;
@@ -146,6 +147,7 @@
   border-color: var(--color-border);
 }
 .Provisional .boutHead {
+  border-bottom-color: #efc66f42;
   background: #39301d;
   color: #f1d589;
 }

@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { apply, blank, project, verify } from "../scripts/competition";
 import { type Action } from "../src/domain/desk";
 import type { Role } from "../src/app/demo";
+import { termsVersion } from "../src/domain/terms";
 
 // Runs a whole tournament from start to finish, checking every step.
 it("runs the entire rehearsal with independent cash, frame and approval checks", () => {
@@ -31,7 +32,13 @@ it("runs the entire rehearsal with independent cash, frame and approval checks",
 
   // A player joins with two slots and can play on Friday.
   act(
-    { kind: "join", name: "Test entrant", slots: [0, 1], knockouts: true },
+    {
+      kind: "join",
+      name: "Test entrant",
+      slots: [0, 1],
+      knockouts: true,
+      terms: termsVersion,
+    },
     "player",
   );
   // Fill the field and draw. Players must not see the fixtures yet.
@@ -175,7 +182,7 @@ it("enforces server windows, prior overflow and reoffers only to the earliest co
       s,
       id,
       "player",
-      { kind: "join", name: id, slots, knockouts: true },
+      { kind: "join", name: id, slots, knockouts: true, terms: termsVersion },
       at,
     );
   // Only earlier reserves may join in the priority window.

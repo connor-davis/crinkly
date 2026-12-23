@@ -2,8 +2,8 @@
 import { useContext, useState } from "react";
 import type { Match } from "../../app/model";
 import { publicBoard } from "../../app/sessionContext";
-import { Week } from "../../domain/week";
-import { dayName, roundSize } from "../../domain/format";
+import { Week, knockoutCheckIns } from "../../domain/week";
+import { dayName, roundSize, scheduledDate } from "../../domain/format";
 import { Button } from "../../components/ui/button";
 import {
   Accordion,
@@ -17,12 +17,15 @@ import { arrival, raceTo } from "./workspaceHelpers";
 // The player's fixtures screen. Pick a day to see its matches and how arrival works.
 export function PlayerFixtures({ matches }: { matches: Match[] }) {
   // The play days shown as buttons. The last day is the default day.
-  const days = useContext(Week).dates.map((date) => date.day);
+  const days = useContext(Week).dates;
   const { format } = useContext(publicBoard);
-  const [day, setDay] = useState(days[days.length - 1]);
+  const [selected, setDay] = useState("");
+  const day = days.find((d) => d.iso === selected)?.iso ?? days.at(-1)!.iso;
   const [expanded, setExpanded] = useState("");
 
-  const visible = matches.filter((match) => match.day === day);
+  const visible = matches.filter(
+    (match) => scheduledDate(format, match) === day,
+  );
 
   return (
     <div className="ws-split">
@@ -31,16 +34,16 @@ export function PlayerFixtures({ matches }: { matches: Match[] }) {
           {days.map((item) => (
             <Button
               variant="plain"
-              key={item}
+              key={item.iso}
               type="button"
-              aria-label={item}
-              aria-pressed={item === day}
+              aria-label={item.day + " " + item.date + " " + item.month}
+              aria-pressed={item.iso === day}
               onClick={() => {
-                setDay(item);
+                setDay(item.iso);
                 setExpanded("");
               }}
             >
-              {item.slice(0, 3)}
+              {item.day.slice(0, 3)} {item.date}
             </Button>
           ))}
         </div>
@@ -79,10 +82,14 @@ export function PlayerFixtures({ matches }: { matches: Match[] }) {
                 </AccordionTrigger>
                 <AccordionContent>
                   <div className="ws-fixture-detail">
-                    <p>
-                      Table 1 · Best of {raceTo(match, format) * 2 - 1} · Check
-                      in by {arrival(match, format)}
-                    </p>
+                    {match.outcome === "Bye" ? (
+                      <p>Bye · no check-in needed.</p>
+                    ) : (
+                      <p>
+                        Best of {raceTo(match, format) * 2 - 1} · Check in by{" "}
+                        {arrival(match, format)}
+                      </p>
+                    )}
                     {match.status === "Approved" && match.x !== match.y && (
                       <p>{match.x > match.y ? match.a : match.b} advances.</p>
                     )}
@@ -104,14 +111,17 @@ export function PlayerFixtures({ matches }: { matches: Match[] }) {
                 dayName(format.rounds[0].days!.at(-1)!),
               "30 minutes of grace from the scheduled start",
             ],
-            [
-              dayName(format.rounds[1].date),
-              "All " +
-                roundSize(format, 1) * 2 +
-                " winners check in at " +
-                format.rounds[1].start +
-                ". No grace period.",
-            ],
+            ...knockoutCheckIns(format).map(
+              ({ label, start }, _, checks): [string, string] => [
+                label,
+                (checks.length === 1
+                  ? "All " + roundSize(format, 1) * 2 + " winners"
+                  : "Players assigned to this day") +
+                  " check in at " +
+                  start +
+                  ". No grace period.",
+              ],
+            ),
             ["Single absence", "The present opponent advances 0–0."],
             ["Double absence", "The slot stays vacant for organiser review."],
           ]}

@@ -50,9 +50,11 @@ import {
 import { calendar } from "../domain/calendar";
 import { erasedFingerprint, erasureBlock } from "../domain/erasure";
 import { runErasure } from "./erasure";
-import { rebuild, topTen } from "../domain/standings";
+import { rateable, rebuild, topTen } from "../domain/standings";
 import { firstMatch, operationsView } from "../domain/operations";
 import { prepareSeries, verifySeries } from "./series";
+import type { Series } from "../domain/series";
+import { prepareFund, verifyFund } from "./prizeFund";
 import { watchDeadlines } from "./deadlines";
 import { watchNotices, type Push } from "./notify";
 import { roundSize, slots } from "../domain/format";
@@ -203,6 +205,15 @@ export function supervise(
                 await verifySettledRequest(db, next.id, savedCommand(next));
                 return;
               }
+              // An unexpected fault in one request must not come back first for ever.
+              // Reject it only while it is still waiting, so nothing was committed.
+              if (
+                !code &&
+                !(e instanceof PublicationError) &&
+                !(e instanceof DecisionError) &&
+                (await rejectUnexpected(db, next.ref, next.get("id")))
+              )
+                return;
               if (
                 !retry ||
                 !code ||
@@ -321,6 +332,30 @@ export function supervise(
   };
 }
 
+// Marks one request as failed when it is still waiting. A request that was committed is left alone.
+// Returns true when the request was rejected.
+async function rejectUnexpected(
+  db: Firestore,
+  ref: ReturnType<typeof doc>,
+  id: string,
+) {
+  try {
+    return await runTransaction(db, async (tx) => {
+      const current = await tx.get(ref);
+      if (current.get("id") !== id || !current.get("pendingAt")) return false;
+      tx.update(ref, {
+        pendingAt: deleteField(),
+        error:
+          "This request could not be processed. Check the details and try again.",
+        handledAt: serverTimestamp(),
+      });
+      return true;
+    });
+  } catch {
+    return false;
+  }
+}
+
 // A normalised payment retry intentionally has no second operation or audit
 // entry. Recover against the original receipt even if another organiser won.
 async function verifySettledRequest(
@@ -394,13 +429,7 @@ async function priorEvents(
   if (reuse && cached) return cached.filter((s) => s.id !== tid);
 
   // Read the finished tournaments from the server, not from the local cache.
-  const snapshots = await getDocsFromServer(
-    query(
-      collection(db, "history"),
-      where("phase", "in", ["Complete", "Abandoned"]),
-    ),
-  );
-  const events = snapshots.docs.map((d) => d.data() as State);
+  const events = (await allFinished(db)).filter(rateable);
 
   // Keep the cache for the next request, or clear it when a fresh read is needed.
   if (reuse) workerHistory.set(db, events);
@@ -408,11 +437,9 @@ async function priorEvents(
   return events.filter((s) => s.id !== tid);
 }
 
-// Finds the most recently finished tournament, for the priority places and credits that carry over.
-async function latestFinished(db: Firestore) {
-  const snapshots = await getDocsFromServer(
-    query(collection(db, "history"), orderBy("monday", "desc"), limit(1)),
-  );
+// Every finished tournament. A new one takes its priority places from the latest, and any credit left behind.
+async function allFinished(db: Firestore) {
+  const snapshots = await getDocsFromServer(collection(db, "history"));
   return snapshots.docs.map((d) => d.data() as State);
 }
 
@@ -519,7 +546,8 @@ export async function processRequest(
         ? "organiser"
         : z.enum(roles).parse(grant.get("role"));
       requireState(
-        !system || ["dayCheck", "autoSettle"].includes(cmd.action.kind),
+        !system ||
+          ["dayCheck", "autoSettle", "autoLock"].includes(cmd.action.kind),
         "Only deadline jobs may act as the processor.",
       );
       requireState(
@@ -576,6 +604,11 @@ export async function processRequest(
       // The command must be for the current week and the revision the player saw.
       // Club-wide actions are not tied to one tournament revision.
       const sameWeek = clubWide || cmd.week === before.monday;
+      if (a.kind === "join" && before.planRevision)
+        requireState(
+          cmd.revision >= before.planRevision,
+          "Tournament details changed. Review the new dates, fee and terms before entering.",
+        );
       requireState(
         sameWeek &&
           (clubWide ||
@@ -773,7 +806,7 @@ export async function processRequest(
         autoRate || ["release", "draw", "rebuild", "finish"].includes(a.kind);
       const archives =
         a.kind === "create"
-          ? await latestFinished(db)
+          ? await allFinished(db)
           : ratings
             ? await priorEvents(
                 db,
@@ -786,6 +819,8 @@ export async function processRequest(
       // a role change must not touch their players, and ratings follow their live frames.
       const others =
         a.kind === "create" ||
+        (a.kind === "edit" && a.plan) ||
+        a.kind === "retime" ||
         a.kind === "role" ||
         a.kind === "forget" ||
         ratings
@@ -821,9 +856,12 @@ export async function processRequest(
       );
 
       // Refuse a format that would change during parsing before the rules compare it with the submitted action.
-      if (a.kind === "create" && a.format !== undefined)
+      if (
+        (a.kind === "create" && a.format !== undefined) ||
+        (a.kind === "edit" && a.plan)
+      )
         requireState(
-          equal(after.format, a.format),
+          equal(after.format, a.kind === "edit" ? a.plan!.format : a.format),
           "Check sponsor names and items for spaces at either end.",
         );
       const series = await prepareSeries(
@@ -838,6 +876,15 @@ export async function processRequest(
           : before.revision + 1,
       );
 
+      const fund = await prepareFund(
+        tx,
+        db,
+        before,
+        after,
+        a,
+        id,
+        series?.carry,
+      );
       // Club-wide actions that change no tournament, such as a role change or a warning correction.
       if (clubWide && a.kind !== "create") {
         // Each one moves the club revision forward by one.
@@ -889,10 +936,14 @@ export async function processRequest(
           );
           const history = (await getDocsFromServer(collection(db, "history")))
             .docs;
+          const open = await getDocsFromServer(
+            query(collection(db, "series"), where("phase", "==", "Open")),
+          );
           const reason = erasureBlock(
             a.target,
             others,
             history.map((d) => d.data() as State),
+            open.docs.map((d) => d.data() as Series),
           );
           requireState(!reason, reason);
         }
@@ -923,6 +974,7 @@ export async function processRequest(
         // No domain decisions beyond this point. The entire publication is atomic.
         warnings.write();
         series?.write();
+        fund?.write();
         if (a.kind === "role") tx.update(member(a.target), { role: a.role });
         if (a.kind === "forgetRequest")
           tx.update(member(uid), { erasureRequested: true });
@@ -950,6 +1002,7 @@ export async function processRequest(
           at: serverTimestamp(),
         });
         tx.set(receipt, {
+          ...(fund ? { fund: fund.receipt } : {}),
           ...(series ? { series: series.sid, seriesHash: series.hash } : {}),
           uid,
           role,
@@ -1002,9 +1055,7 @@ export async function processRequest(
         autoRate || a.kind === "rebuild" || a.kind === "finish"
           ? rebuild(
               [
-                ...archives.filter((h) =>
-                  ["Complete", "Abandoned"].includes(h.phase),
-                ),
+                ...archives.filter(rateable),
                 ...others.filter((t) =>
                   ["Playing", "Reconciliation"].includes(t.phase),
                 ),
@@ -1015,18 +1066,24 @@ export async function processRequest(
           : null;
 
       // The review must still match the rebuilt report. If not, the organiser must review again.
-      if (reviewed)
+      if (reviewed) {
+        const { operation: _operation, ...shown } = reviewed.data() ?? {};
         requireState(
-          equal(reviewed.data(), {
+          equal(shown, {
             ...report,
             week: before.monday,
             revision: before.revision,
           }),
           "Rating history changed. Review the balances again.",
         );
+      }
 
       // Every saved change moves the revision forward by one.
       after.revision = before.revision + 1;
+      const artwork =
+        a.kind === "create" || a.kind === "edit" ? a.banner : undefined;
+      if (artwork === null) delete after.bannerVersion;
+      else if (artwork) after.bannerVersion = after.revision;
 
       // Warning documents have their own private listeners and survive rollover.
       // Turn the report into the stored rating view, and fingerprint it for later checks.
@@ -1036,6 +1093,7 @@ export async function processRequest(
           ...report,
           week: after.monday,
           revision: after.revision,
+          operation: cmd.id,
         });
       const ratingHash =
         ratingData && (await digest(JSON.stringify(ratingData)));
@@ -1143,6 +1201,7 @@ export async function processRequest(
         resume: "Play resumed",
         correction: "Last frame removed",
         create: "Tournament created",
+        edit: "Tournament updated",
         sponsors: "Sponsors updated",
         settleSeries: "Series settled",
         role: "Role changed",
@@ -1154,6 +1213,14 @@ export async function processRequest(
         confirmSamples: "Sample places confirmed",
         reoffer: "Expired places reoffered",
         lock: "Draw locked",
+        autoLock: "Draw locked automatically",
+        retime:
+          "Moved to " +
+          (after.fixtures[after.current]?.day ?? "") +
+          " " +
+          (after.fixtures[after.current]?.time ?? ""),
+        reopen:
+          "Result taken back · " + (after.fixtures[after.current]?.id ?? ""),
         approve: "Result approved",
         finish: "Cash reconciled",
         check: "Attendance recorded",
@@ -1163,7 +1230,7 @@ export async function processRequest(
 
       // Extra detail for the activity line, such as the fixture or the player.
       const context =
-        a.kind === "create"
+        a.kind === "create" || a.kind === "edit"
           ? a.name
           : a.kind === "attendance"
             ? before.fixtures[a.fixture].id +
@@ -1176,7 +1243,13 @@ export async function processRequest(
                   ?.name
               : fixture &&
                   before.phase === "Playing" &&
-                  !["swap", "respond", "reviewSwap", "rebuild"].includes(a.kind)
+                  ![
+                    "swap",
+                    "respond",
+                    "reviewSwap",
+                    "rebuild",
+                    "reopen",
+                  ].includes(a.kind)
                 ? fixture.id + ("side" in a ? " · " + fixture[a.side] : "")
                 : "";
 
@@ -1262,6 +1335,7 @@ export async function processRequest(
       // No domain decisions or parsing beyond this point. The entire publication is atomic.
       warnings.write();
       series?.write();
+      fund?.write();
 
       // Save the prepay receipt, so the same reference cannot be used again.
       if (registry && a.kind === "prepay")
@@ -1329,6 +1403,7 @@ export async function processRequest(
 
       // The receipt lets a later check confirm that this exact command was saved.
       tx.set(receipt, {
+        ...(fund ? { fund: fund.receipt } : {}),
         ...(series ? { series: series.sid, seriesHash: series.hash } : {}),
         uid,
         role,
@@ -1363,13 +1438,19 @@ export async function processRequest(
       for (const { player, desk } of updates)
         tx.set(records.entry(player), { summary, desk });
       if (publish) tx.set(records.board, publicData);
+      if (artwork !== undefined)
+        tx.set(records.view("banner"), {
+          image: artwork,
+          version: after.revision,
+        });
 
       // A new tournament opens its registration window from the calendar for its Monday.
       // The window closes once the tournament leaves registration.
-      if (a.kind === "create") {
+      if (a.kind === "create" || (a.kind === "edit" && a.plan)) {
         const c = calendar(after.monday, after.format);
         tx.set(doc(db, registrationPath(target!)), {
           monday: after.monday,
+          ...(after.planRevision ? { planRevision: after.planRevision } : {}),
           open: true,
           priorityOpen: Timestamp.fromMillis(c.priorityOpen),
           priorityClose: Timestamp.fromMillis(c.priorityClose),
@@ -1537,6 +1618,7 @@ export async function checkPublication(
 
     // Warnings must still match the receipt, and the current state must pass the rules.
     await verifyWarnings(tx, db, saved);
+    if (saved.get("fund")) await verifyFund(tx, db, id, saved.get("fund"));
     if (saved.get("series"))
       await verifySeries(
         tx,
@@ -1547,6 +1629,20 @@ export async function checkPublication(
       );
     if (!tid || !current) return;
     verify(current);
+    // Read back the version accepted for this particular entry. Older receipts
+    // predate the terms field, and removed accounts have anonymised records.
+    if (
+      !marked &&
+      saved.get("action.kind") === "join" &&
+      saved.get("action.terms")
+    ) {
+      const entry = current.entries.find((e) => e.id === id);
+      requireState(
+        entry?.player === saved.get("uid") &&
+          entry?.terms === saved.get("action.terms"),
+        "The entry agreement does not match the receipt.",
+      );
+    }
     // A place change in the receipt must still exist in the private tournament history.
     for (const field of ["callups", "freed"] as const) {
       const rows = saved.get(field) ?? [];
@@ -1573,10 +1669,18 @@ export async function checkPublication(
       if (saved.get("ratingHash")) {
         const snapshot = await tx.get(doc(db, ratingsPath));
         const data = ratingReport.parse(snapshot.data());
+
+        // Another running tournament may have saved the table since. Then it must match that later receipt.
+        const later =
+          data.operation && data.operation !== id
+            ? await tx.get(doc(db, "operations/" + data.operation))
+            : undefined;
         requireState(
-          data.revision === revision &&
-            data.week === current.monday &&
-            (await digest(JSON.stringify(data))) === saved.get("ratingHash"),
+          (later
+            ? later.get("at") >= saved.get("at")
+            : data.revision === revision && data.week === current.monday) &&
+            (await digest(JSON.stringify(data))) ===
+              (later ?? saved).get("ratingHash"),
           "The saved ratings do not match the replay.",
         );
       }
@@ -1614,8 +1718,55 @@ export async function checkPublication(
         "The bracket and tournament records disagree.",
       );
 
-      // A registration window, where there is one, is open only while the tournament is in registration.
+      if (
+        saved.get("action.banner") !== undefined &&
+        current.revision === revision
+      ) {
+        const image = await tx.get(doc(db, eventPath(tid) + "/views/banner"));
+        requireState(
+          image.get("version") === revision &&
+            image.get("image") === saved.get("action.banner") &&
+            current.bannerVersion ===
+              (image.get("image") ? revision : undefined),
+          "Tournament artwork failed verification.",
+        );
+      }
+      // Independently check the published timestamps against the committed schedule.
       const window = await tx.get(doc(db, registrationPath(tid)));
+      if (
+        saved.get("action.kind") === "edit" &&
+        current.revision === revision
+      ) {
+        const plan = saved.get("action.plan");
+        requireState(
+          current.name === saved.get("action.name") &&
+            (!plan ||
+              (current.monday === plan.monday &&
+                equal(current.format, plan.format) &&
+                (plan.allowOverlap === undefined ||
+                  current.allowOverlap === plan.allowOverlap) &&
+                current.planRevision === revision &&
+                window.get("monday") === current.monday &&
+                equal(
+                  window.get("slots"),
+                  slots(current.format).map((_, i) => "Q" + (i + 1)),
+                ))),
+          "The edited tournament does not match the approved plan.",
+        );
+      }
+      if (window.exists()) {
+        const dates = calendar(current.monday, current.format);
+        for (const field of [
+          "priorityOpen",
+          "priorityClose",
+          "publicOpen",
+          "close",
+        ] as const)
+          requireState(
+            window.get(field)?.toMillis() === dates[field],
+            "The registration dates and tournament records disagree.",
+          );
+      }
       requireState(
         !window.exists() ||
           window.get("open") === (current.phase === "Registration"),
@@ -1675,6 +1826,8 @@ export async function checkPublication(
 export function publicBoard(event: State) {
   return board.parse({
     published: true,
+    ...(event.bannerVersion ? { bannerVersion: event.bannerVersion } : {}),
+    ...(event.planRevision ? { planRevision: event.planRevision } : {}),
     id: event.id || undefined,
     name: event.name || undefined,
     monday: event.monday || undefined,

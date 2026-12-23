@@ -1,7 +1,7 @@
 // Multi-week standings, rollover and the manual final prize entitlements.
 import { z } from "zod";
 import type { State } from "./competition";
-import { prizeSplit } from "./format";
+import { allocatePrizes, prizeSplit } from "./format";
 import { sponsors, prizePool } from "./sponsors";
 import { finished } from "./tournaments";
 import { requireState } from "./validation";
@@ -29,6 +29,9 @@ export const publicSeries = newSeries.extend({
   phase: z.enum(["Open", "Settled"]),
   pot: z.int().nonnegative(),
   standings: z.array(standing),
+  prizeFee: z.int().min(0).max(2000).optional(),
+  carry: z.int().nonnegative().optional(),
+  carryIn: z.int().nonnegative().optional(),
   places: z.array(place).optional(),
 });
 export type Series = z.infer<typeof publicSeries> & {
@@ -102,8 +105,19 @@ export function refreshSeries(
       (a, b) => a.monday.localeCompare(b.monday) || a.id.localeCompare(b.id),
     ),
   );
+  const prizeFee = series.prizeFee ?? events[0]?.format.fee ?? 0;
+  requireState(
+    events.every((e) => e.format.fee === prizeFee),
+    "Use the first week's entry fee for every tournament in this series.",
+  );
+  const carryIn = events.reduce(
+    (sum, e) => sum + (e.phase === "Complete" ? (e.format.carryIn ?? 0) : 0),
+    0,
+  );
   return {
     ...series,
+    prizeFee,
+    ...(carryIn ? { carryIn } : {}),
     tournaments: [...events]
       .sort(
         (a, b) => a.monday.localeCompare(b.monday) || a.id.localeCompare(b.id),
@@ -118,15 +132,19 @@ export function refreshSeries(
 }
 
 // A prize example for distinct series places; ties are fixed by settleSeries when play ends.
-export function seriesPrizeTable(pool: number, split: readonly number[]) {
-  const amounts = split.map(
-    (share) => Math.floor((pool * share) / 100 / 10) * 10,
-  );
-  amounts[0] += pool - amounts.reduce((n, amount) => n + amount, 0);
-  return amounts;
+export function seriesPrizeTable(
+  pool: number,
+  split: readonly number[],
+  fee = 100,
+) {
+  return allocatePrizes(
+    pool,
+    fee,
+    split.map((share) => ({ share, people: 1 })),
+  ).amounts;
 }
 
-// Shared competition ranks consume the shares of every occupied place. Unawarded shares and rounding go to first.
+// A tied group receives the combined percentages of all ranks it occupies.
 export function settleSeries(series: Series, events: readonly State[]): Series {
   requireState(
     events.every((e) => finished(e.phase)),
@@ -137,14 +155,14 @@ export function settleSeries(series: Series, events: readonly State[]): Series {
     next.standings.length > 0,
     "There are no approved results in this series.",
   );
-  const pool = prizePool(next.pot, next.sponsors);
+  const pool = prizePool(next.pot, next.sponsors, next.carryIn);
   const offers = [
     ...(next.sponsors ?? []),
     ...events
       .filter((e) => e.phase === "Complete")
       .flatMap((e) => e.format.sponsors ?? []),
   ];
-  const places: z.infer<typeof place>[] = [];
+  const groups: { share: number; people: number }[] = [];
   for (let i = 0; i < next.standings.length;) {
     const row = next.standings[i];
     let end = i + 1;
@@ -156,22 +174,26 @@ export function settleSeries(series: Series, events: readonly State[]): Series {
     )
       end++;
     const percent = next.split.slice(i, end).reduce((n, p) => n + p, 0);
-    const amount = Math.floor((pool * percent) / 100 / (end - i) / 10) * 10;
-    for (let j = i; j < end; j++)
-      places.push({ ...next.standings[j], place: i + 1, amount });
+    groups.push({ share: percent, people: end - i });
     i = end;
   }
-  const remainder = pool - places.reduce((n, p) => n + p.amount, 0);
-  const first = places.filter((p) => p.place === 1);
-  // Equal firsts share the remainder; indivisible whole rand go in stable account order.
-  first.forEach(
-    (p, i) =>
-      (p.amount +=
-        Math.floor(remainder / first.length) +
-        (i < remainder % first.length ? 1 : 0)),
-  );
+  groups[0].share += next.split
+    .slice(next.standings.length)
+    .reduce((n, share) => n + share, 0);
+  const { amounts, carry } = allocatePrizes(pool, next.prizeFee ?? 0, groups);
+  const places: z.infer<typeof place>[] = [];
+  groups.forEach(({ people }, i) => {
+    const start = places.length;
+    for (let j = 0; j < people; j++)
+      places.push({
+        ...next.standings[start + j],
+        place: start + 1,
+        amount: amounts[i],
+      });
+  });
   return {
     ...next,
+    carry,
     phase: "Settled",
     places,
     settlements: places.map((p, i) => {

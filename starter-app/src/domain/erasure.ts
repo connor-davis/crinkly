@@ -38,6 +38,26 @@ const plain = (value: object) => {
   return proto === Object.prototype || proto === null;
 };
 
+// Fields that hold fixed words or ids, never a name. A player called "Cash" must not change a receipt's kind.
+const structural = new Set([
+  "kind",
+  "phase",
+  "status",
+  "outcome",
+  "state",
+  "channel",
+  "purpose",
+  "hold",
+  "advance",
+  "role",
+  "id",
+  "tournament",
+  "series",
+  "operation",
+  "uid",
+  "player",
+]);
+
 // Maps whose keys are player names, so the keys need scrubbing too.
 const namedKeys = new Set(["attendance"]);
 
@@ -63,7 +83,9 @@ function walk(
     return Object.fromEntries(
       Object.entries(value).map(([key, item]) => [
         keyed ? swap(key) : key,
-        walk(item, list, label, hit, namedKeys.has(key)),
+        structural.has(key)
+          ? item
+          : walk(item, list, label, hit, namedKeys.has(key)),
       ]),
     );
   return value;
@@ -115,13 +137,28 @@ type Ledger = {
 
 // Says why a player cannot be removed yet, or nothing when they can.
 // `live` holds the tournaments that have not finished. `archived` holds the finished ones.
-export function erasureBlock(uid: string, live: Ledger[], archived: Ledger[]) {
+export function erasureBlock(
+  uid: string,
+  live: Ledger[],
+  archived: Ledger[],
+  series: { name: string; phase: string; players?: string[] }[] = [],
+) {
   const running = live.find((t) => t.entries.some((e) => e.player === uid));
   if (running)
     return (
       "This player is still entered in " +
       running.name +
       ", which has not finished."
+    );
+  // A series pays its places by account, so the player stays until it settles.
+  const open = series.find(
+    (x) => x.phase !== "Settled" && x.players?.includes(uid),
+  );
+  if (open)
+    return (
+      "This player is in the series " +
+      open.name +
+      ", which has not been settled. Settle the series first, then remove them."
     );
   const all = [...live, ...archived];
   const owed = all.find((t) =>

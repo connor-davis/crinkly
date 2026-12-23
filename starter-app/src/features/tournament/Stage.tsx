@@ -4,8 +4,8 @@ import { Trophy } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Disclosure } from "../../components/Disclosure";
 import { Bout } from "../bracket/Bracket";
-import { calendar } from "../../domain/calendar";
-import { roundSize } from "../../domain/format";
+import { arrivalWindow, calendar } from "../../domain/calendar";
+import { fieldSize, roundSize, smallestField } from "../../domain/format";
 import { formatOf } from "../operations/OpsShared";
 import { eventPrizes, type Desk } from "../../domain/desk";
 import { deadline } from "../matches/matchTime";
@@ -13,6 +13,7 @@ import { timed } from "../../app/firebase";
 import { useEventTime } from "./tournamentTime";
 import { Table } from "./MatchTable";
 import { CloseEvent } from "./CloseEvent";
+import { MoveMatch, TakeBack } from "./NightChanges";
 import { ReviewHolds } from "./ReviewHolds";
 import { CreateTournament } from "./CreateTournament";
 import { type Send, openIncidents } from "./tournamentShared";
@@ -33,7 +34,9 @@ export function Stage({
 }) {
   const now = useEventTime(d);
   const format = formatOf(d);
-  const places = format.places;
+  // The draw may hold fewer players than planned, once an organiser chose a smaller field.
+  const places = fieldSize(format, d.fixtures);
+  const least = smallestField(format);
   const filledPlaces =
     places -
     d.fixtures
@@ -47,6 +50,12 @@ export function Stage({
   const entriesOpen = timed && !!dates && now <= dates.close;
   const beforeRelease = timed && !!dates && now < dates.release;
   const beforeLock = timed && !!dates && now < dates.lock;
+  // The first match's arrival time passed before the lock, so it needs a new start first.
+  const lateLock =
+    timed &&
+    !!dates &&
+    d.phase === "Confirmation" &&
+    now > arrivalWindow(dates, d.current, d.fixtures[d.current]).cutoff;
 
   // A cancelled event can only be reviewed, and the next one created, by the organiser.
   if (d.phase === "Cancelled")
@@ -73,7 +82,14 @@ export function Stage({
     // Final match, who won it, and the prize amounts.
     const m = d.fixtures.at(-1)!,
       w = m.advance ?? (m.x > m.y ? "a" : "b"),
-      p = eventPrizes(d.pot, format.split, m, format.sponsors);
+      p = eventPrizes(
+        d.pot,
+        format.split,
+        m,
+        format.sponsors,
+        format.fee,
+        format.carryIn,
+      );
 
     // Ways the event can end early or by walkover.
     const abandoned = m.outcome === "Vacancy";
@@ -92,17 +108,23 @@ export function Stage({
             : abandoned
               ? "No title or prizes. Reconcile fee returns and entry credits before creating the next tournament."
               : walkover
-                ? "Final walkover · 0–0. The champion receives the full R" +
+                ? "Final walkover · 0–0. Champion R" +
                   p.champion +
-                  " retained pot. Pay out manually after checking cash."
+                  ". Check the runner-up award before paying by hand."
                 : "Champion R" +
                   p.champion +
                   " · Runner-up R" +
                   p.runnerUp +
                   ". Pay out manually after checking cash."}
         </p>
+        {!d.series && !abandoned && p.carry > 0 && (
+          <p>Prize fund carry-over · R{p.carry}</p>
+        )}
         {admin && d.phase === "Reconciliation" && (
-          <CloseEvent key={d.revision} d={d} send={send} />
+          <>
+            <CloseEvent key={d.revision} d={d} send={send} />
+            <TakeBack d={d} send={send} />
+          </>
         )}
         {admin && d.phase !== "Reconciliation" && (
           <CreateTournament send={send} d={d} />
@@ -122,7 +144,9 @@ export function Stage({
     case "Registration":
       return (
         <>
-          <h2>{d.players} entries</h2>
+          <h2>
+            {d.players} {d.players === 1 ? "entry" : "entries"}
+          </h2>
           {timed && dates && (
             <p role="status">
               {missedRelease
@@ -142,6 +166,27 @@ export function Stage({
           >
             Close entries and prepare draw
           </Button>
+          {!entriesOpen && !missedRelease && d.players >= least && (
+            <Disclosure title="Not enough players, or times that do not fit?">
+              <p>
+                Draw the players you have. The app takes as many as fit, down to{" "}
+                {least}, and gives the first entries a bye to fill the bracket.
+                You check the draw before anyone sees it.
+              </p>
+              <Button
+                variant="outline"
+                onClick={() => send({ kind: "draw", smaller: true })}
+              >
+                Prepare a smaller draw
+              </Button>
+            </Disclosure>
+          )}
+          {!entriesOpen && d.players < least && (
+            <p role="status">
+              This bracket needs at least {least} players. Cancel this
+              tournament under Payments, then plan a smaller one.
+            </p>
+          )}
           {!timed && practice && d.players < places + 4 && (
             <Disclosure title="Test tools">
               <Button variant="outline" onClick={() => send({ kind: "fill" })}>
@@ -156,6 +201,12 @@ export function Stage({
         <>
           <h2>Check every pairing and bye</h2>
           <p>{d.waiting} reserves · Private until approved</p>
+          {places < format.places && (
+            <p role="status">
+              A smaller field: {places} players instead of {format.places}.
+              Approve it only if you are happy to play with fewer.
+            </p>
+          )}
           {timed && dates && (
             <p role="status">
               {missedRelease
@@ -222,8 +273,8 @@ export function Stage({
           )}
           {d.offers?.some((o) => o.declined) && (
             <p role="alert">
-              An offer was declined and no compatible reserve remains. Keep the
-              draw on hold for review.
+              An offer was declined and no reserve can take the place. You can
+              still lock the draw. The opponent goes through if nobody fills it.
             </p>
           )}
           {timed &&
@@ -231,8 +282,8 @@ export function Stage({
             now > dates.swapDeadline &&
             d.confirmed < filledPlaces && (
               <p role="status">
-                The offer window has closed. Review the unfilled places before
-                proceeding.
+                The offer window has closed. At the lock, players who never
+                confirmed lose their place. Reserves can still stand in.
               </p>
             )}
           {d.offers && (
@@ -274,18 +325,30 @@ export function Stage({
             !openIncidents(d) && (
               <p role="status">
                 {beforeLock
-                  ? "Final lock opens " + deadline(dates.lock) + " SAST."
-                  : "All places confirmed. Review the draw before locking it."}
+                  ? "All places confirmed. The draw locks by itself at " +
+                    deadline(dates.lock) +
+                    " SAST."
+                  : "All places confirmed. The draw is about to lock."}
               </p>
             )}
-          <Button
-            disabled={
-              d.confirmed !== filledPlaces || beforeLock || openIncidents(d)
-            }
-            onClick={() => send({ kind: "lock" })}
-          >
-            Lock draw and begin play
-          </Button>
+          {lateLock ? (
+            <MoveMatch key={d.revision} d={d} send={send} open />
+          ) : (
+            <Button
+              disabled={
+                (d.confirmed !== filledPlaces && !timed) ||
+                beforeLock ||
+                openIncidents(d)
+              }
+              onClick={() => send({ kind: "lock" })}
+            >
+              {d.confirmed < filledPlaces && timed
+                ? "Lock without the " +
+                  (filledPlaces - d.confirmed) +
+                  " unconfirmed"
+                : "Lock draw and begin play"}
+            </Button>
+          )}
           {!timed && practice && (
             <Disclosure title="Test tools">
               <Button

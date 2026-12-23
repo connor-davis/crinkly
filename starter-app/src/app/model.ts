@@ -8,6 +8,10 @@ export const match = z
     id: z.string(),
     day: z.string(),
     time: z.string(),
+    // The new kickoff of a match an organiser moved. The planned time applies without it.
+    startsAt: z.int().positive().optional(),
+    // How often this match was moved, so each move is its own message.
+    moves: z.int().positive().optional(),
     a: z.string(),
     b: z.string(),
     x: z.number(),
@@ -40,6 +44,8 @@ export const match = z
 export const board = z
   .object({
     published: z.literal(true),
+    bannerVersion: z.int().positive().optional(),
+    planRevision: z.int().positive().optional(),
     matches: z.array(match),
     id: z.string().optional(),
     name: z.string().optional(),

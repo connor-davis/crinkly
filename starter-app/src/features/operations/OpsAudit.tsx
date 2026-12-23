@@ -31,39 +31,59 @@ export function Audit({ d }: { d: Desk }) {
       set([]);
       return;
     }
-    const stream = query(
-      collection(db, "events", tournament, "weeks", d.monday, "audit"),
-      orderBy("revision", "desc"),
-      limit(50),
-    );
+    // Each receipt stays in its original audit folder after a date change.
+    const folders = new Map<
+      string,
+      (NonNullable<typeof lines>[number] & { revision: number })[]
+    >();
+    const weeks = d.auditWeeks ?? [d.monday];
+    error(false);
+    const stops = weeks.map((week) => {
+      const stream = query(
+        collection(db, "events", tournament, "weeks", week, "audit"),
+        orderBy("revision", "desc"),
+        limit(50),
+      );
 
-    return onSnapshot(
-      stream,
-      (snap) =>
-        set(
-          snap.docs.map((doc) => {
-            const time = doc.get("at");
-            return {
-              id: doc.id,
-              description:
-                doc.get("description") +
-                (doc.get("reason") ? " · " + doc.get("reason") : ""),
-              actor: doc.get("actor") + " · " + doc.get("role"),
-              time:
-                time instanceof Timestamp
-                  ? time.toDate().toLocaleString("en-GB", {
-                      timeZone: "Africa/Johannesburg",
-                    })
-                  : "Awaiting server time",
-            };
-          }),
-        ),
-      () => {
-        set([]);
-        error(true);
-      },
-    );
-  }, [d.monday, tournament]);
+      return onSnapshot(
+        stream,
+        (snap) => {
+          folders.set(
+            week,
+            snap.docs.map((doc) => {
+              const time = doc.get("at");
+              return {
+                id: doc.id,
+                revision: doc.get("revision"),
+                description:
+                  doc.get("description") +
+                  (doc.get("reason") ? " · " + doc.get("reason") : ""),
+                actor: doc.get("actor") + " · " + doc.get("role"),
+                time:
+                  time instanceof Timestamp
+                    ? time.toDate().toLocaleString("en-GB", {
+                        timeZone: "Africa/Johannesburg",
+                      })
+                    : "Awaiting server time",
+              };
+            }),
+          );
+          if (folders.size === weeks.length)
+            set(
+              [...folders.values()]
+                .flat()
+                .sort((a, b) => b.revision - a.revision)
+                .slice(0, 50),
+            );
+        },
+        () => {
+          set([]);
+          error(true);
+        },
+      );
+    });
+    return () => stops.forEach((stop) => stop());
+  }, [d.monday, d.auditWeeks, tournament]);
 
   return (
     <>

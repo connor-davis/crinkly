@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1440 320" width="1440" height="320">
+<defs>
+<radialGradient id="felt" cx=".66" cy=".36" r=".72"><stop stop-color="#484743"/><stop offset=".55" stop-color="#242427"/><stop offset="1" stop-color="#0b0c0e"/></radialGradient>
+<linearGradient id="stick" x2="0" y2="1"><stop stop-color="#745132"/><stop offset=".27" stop-color="#ffebc9"/><stop offset=".55" stop-color="#d9a974"/><stop offset="1" stop-color="#614023"/></linearGradient>
+<radialGradient id="ink" cx=".28" cy=".22" r=".82"><stop stop-color="#ffffff" stop-opacity=".34"/><stop offset=".45" stop-opacity="0"/><stop offset=".78" stop-opacity=".29"/><stop offset=".95" stop-color="#080808" stop-opacity=".8"/><stop offset="1" stop-color="#605039" stop-opacity=".46"/></radialGradient>
+<radialGradient id="shadow"><stop/><stop offset=".55" stop-opacity=".82"/><stop offset="1" stop-opacity="0"/></radialGradient>
+<filter id="tooth"><feTurbulence type="fractalNoise" baseFrequency=".62" numOctaves="3" stitchTiles="stitch"/></filter>
+<path id="sight" d="M0 -6L4 0 0 6 -4 0Z"/>
+<g id="gloss"><circle r="100" fill="url(#ink)"/><path d="M-73 -48 Q-50 -84 -12 -84 L-21 -73 Q-48 -69 -66 -42Z M-7 -84 Q9 -85 25 -80 L19 -72 -14 -74Z" fill="white" opacity=".72"/><path d="M39 83Q79 63 89 18Q76 55 39 83" fill="#fff3d2" opacity=".6"/></g>
+<ellipse id="shade" cx="23" cy="23" rx="137" ry="116" fill="url(#shadow)"/>
+</defs>
+<rect width="1440" height="320" fill="url(#felt)"/>
+<g stroke="#e4c581" fill="none" opacity=".4"><path d="M20 16H1420V304H20Z M26 22H1414V298H26Z"/><circle cx="960" cy="160" r="130"/><circle cx="960" cy="160" r="125"/><path d="M960 30V290 M600 160H1410" stroke-dasharray="3 12"/></g>
+<rect width="1440" height="320" filter="url(#tooth)" opacity=".34" style="mix-blend-mode:soft-light"/>
+<g fill="#efcd87"><use xlink:href="#sight" x="80" y="160"/><use xlink:href="#sight" x="596" y="160"/><use xlink:href="#sight" x="338" y="55"/>
+<path d="M130 54H313 M363 54H546 M130 255H546" stroke="#e2bd79"/></g>
+<text x="338" y="237" text-anchor="middle" font-family="Georgia,serif" font-weight="bold" font-size="32" font-style="italic" fill="#edcb85">Crinkly Waterfall</text>
+<g transform="translate(1144 108) rotate(18) scale(.76)"><use xlink:href="#shade"/><circle r="100" fill="#d24e37"/><circle r="43" fill="#fff9e2"/><text y="24" text-anchor="middle" font-family="Arial,sans-serif" font-size="70" font-weight="bold">3</text><use xlink:href="#gloss"/></g>
+<g transform="translate(1294 199) rotate(-24) scale(.88)"><use xlink:href="#shade"/><circle r="100" fill="#fff9e6"/><path d="M-89 -46Q0 -82 89 -46A100 100 0 0 1 89 46Q0 76 -89 46A100 100 0 0 1 -89 -46" fill="#edac29"/><circle r="42" fill="#fff7e1"/><text y="24" text-anchor="middle" font-family="Arial,sans-serif" font-size="70" font-weight="bold">9</text><use xlink:href="#gloss"/></g>
+<g transform="translate(960 160) scale(1.06)"><use xlink:href="#shade"/><circle r="100" fill="#101316"/><g transform="translate(-4 -5) rotate(-16)"><circle r="46" fill="#fffbea"/><text y="27" text-anchor="middle" font-family="Arial,sans-serif" font-size="79" font-weight="bold">8</text></g><use xlink:href="#gloss"/></g>
+<g transform="translate(769 112) scale(.76)"><use xlink:href="#shade"/><circle r="100" fill="#fff8dd"/><circle cx="42" cy="48" r="9" fill="#ba3826"/><use xlink:href="#gloss"/></g>
+<g transform="translate(705 176) rotate(-41) translate(-800 -236)"><path d="M643 228L757 230V242L643 244Z" fill="url(#stick)"/><path d="M755 230H791V242H755Z" fill="#fff1ce"/><path d="M791 230H800V242H791Z" fill="#659eb4"/></g>
+</svg>

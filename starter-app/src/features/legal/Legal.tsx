@@ -3,6 +3,7 @@ import { hosted, notice, live, ownerTrial } from "../../app/firebase";
 import { Card } from "../../components/ui/card";
 import { Disclosure } from "../../components/Disclosure";
 import { Button } from "../../components/ui/button";
+import { termsVersion } from "../../domain/terms";
 import { legalCopy, overview, regulator, regulatorContact } from "./legal-copy";
 
 // The text is built once when the file loads. Every render reuses these lists.
@@ -21,10 +22,12 @@ export function Legal({
     <article className="settings">
       {!embedded && <h1>{termsPage ? "Terms of use" : "Privacy notice"}</h1>}
       <p>
-        {live && notice
-          ? "Effective " + notice.effective
-          : (hosted ? "Restricted rehearsal" : "Local testing") +
-            " · 14 December 2026"}
+        {termsPage
+          ? "Terms version " + termsVersion
+          : live && notice
+            ? "Effective " + notice.effective
+            : (hosted ? "Restricted rehearsal" : "Local testing") +
+              " · 14 December 2026"}
       </p>
       <div className="settingsGrid">
         {!termsPage && (

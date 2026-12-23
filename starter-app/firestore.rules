@@ -18,6 +18,9 @@ service cloud.firestore {
     function hasRole(role) {
       return signedIn() && roleOf(request.auth.uid) == role;
     }
+    function agreedToTerms(entry) {
+      return entry.get('terms', '') == '2026-12-23.1';
+    }
     // Applications are immutable and keyed by provisioned player UID within the event.
     // No client-supplied priority, official ID, score, payment or competition clock.
     function validApplication(event, data) {
@@ -26,22 +29,31 @@ service cloud.firestore {
       return dates.open == true && roleOf(request.auth.uid) == 'player' &&
         ((member.priorOverflow == true && request.time >= dates.priorityOpen && request.time <= dates.priorityClose) ||
          (request.time >= dates.publicOpen && request.time <= dates.close)) &&
-        data.keys().hasOnly(['available','preferred','knockouts','receivedAt']) &&
-        data.available is list && data.available.size() > 0 && data.available.size() <= 64 &&
+        data.keys().hasOnly(['available','preferred','knockouts','terms','receivedAt']) &&
+        data.available is list && (data.available.size() > 0 || dates.slots.size() == 0) && data.available.size() <= 64 &&
         data.available.toSet().size() == data.available.size() &&
         data.available.hasOnly(dates.get('slots', [])) &&
         (data.preferred == null || data.preferred in data.available) &&
-        data.knockouts == true && data.receivedAt == request.time;
+        data.knockouts == true && agreedToTerms(data) && data.receivedAt == request.time;
     }
-    // The start of a tournament's Monday in South African time (UTC+2), found from its "YYYY-MM-DD" date.
-    function mondayStart(monday) {
-      let part = monday.split('-');
+    // Midnight on a published civil date in South Africa (UTC+2).
+    function localStart(date) {
+      let part = date.split('-');
       return timestamp.date(int(part[0]), int(part[1]), int(part[2])) - duration.value(2, 'h');
     }
-    // The four registration times, exactly as the calendar sets them for that Monday.
-    function windowTimes(w, monday) {
-      let start = mondayStart(monday);
-      return w.priorityOpen == start - duration.value(7, 'd') + duration.value(12, 'h') &&
+    function selectedTimes(w, dates, start) {
+      return w.priorityOpen == localStart(dates.priorityOpen) + duration.value(12, 'h') &&
+        w.priorityClose == localStart(dates.priorityClose) + duration.value(20, 'h') &&
+        w.publicOpen == localStart(dates.publicOpen) + duration.value(12, 'h') &&
+        w.close == localStart(dates.close) + duration.value(20, 'h') &&
+        w.priorityOpen < w.priorityClose && w.priorityClose < w.publicOpen &&
+        w.publicOpen < w.close && w.close <= start - duration.value(28,'h');
+    }
+    // A published window must match the approved plan, including the original default schedule.
+    function windowTimes(w, event) {
+      let start = localStart(event.monday);
+      return 'registration' in event.format ? selectedTimes(w, event.format.registration, start) :
+        w.priorityOpen == start - duration.value(7, 'd') + duration.value(12, 'h') &&
         w.priorityClose == start - duration.value(6, 'd') + duration.value(20, 'h') &&
         w.publicOpen == start - duration.value(5, 'd') + duration.value(12, 'h') &&
         w.close == start - duration.value(4, 'd') + duration.value(20, 'h');
@@ -50,11 +62,16 @@ service cloud.firestore {
     // The worker opens the window when the tournament is created, and closes it when registration ends.
     match /registrationWindows/{event} {
       allow get: if resource.data.open == true || canProcess();
-      allow create: if publishingFor(event) && validTid(event) && operation().action.kind == 'create' &&
-        request.resource.data.keys().hasOnly(['monday','open','priorityOpen','priorityClose','publicOpen','close','slots']) &&
+      allow create, update: if publishingFor(event) && validTid(event) &&
+        ((resource == null && operation().action.kind == 'create') ||
+         (resource != null && resource.data.open && operation().action.kind == 'edit' &&
+          operation().role == 'organiser' && 'plan' in operation().action &&
+          tournament().phase == 'Registration' && tournament().entries.size() == 0)) &&
+        request.resource.data.keys().hasOnly(['monday','open','priorityOpen','priorityClose','publicOpen','close','slots','planRevision']) &&
+        request.resource.data.get('planRevision',0) == tournament().get('planRevision',0) &&
         request.resource.data.slots is list && request.resource.data.slots.size() <= 64 &&
         request.resource.data.open == true && request.resource.data.monday == tournament().monday &&
-        windowTimes(request.resource.data, tournament().monday);
+        windowTimes(request.resource.data, tournament());
       allow update: if publishingFor(event) && validTid(event) && resource.data.open == true &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['open']) &&
         request.resource.data.open == false && tournament().phase != 'Registration';
@@ -259,7 +276,9 @@ service cloud.firestore {
         d.keys().hasOnly(['uid','role','id','week','tournament','revision','action','pendingAt','at']) &&
         d.id is string && d.id.matches('[a-f0-9-]{36}') && d.week is string && d.week.size() <= 10 &&
         d.revision is int && d.revision >= 0 && d.at == request.time && d.pendingAt == request.time &&
-        d.action is map && d.action.size() <= 6 &&
+        d.action is map && d.action.size() <= (('banner' in d.action) ? 9 : 8) &&
+        (!('banner' in d.action) || (d.role == 'organiser' && d.action.kind in ['create','edit'] && validArtwork(d.action.banner))) &&
+        (d.action.kind != 'join' || (d.role == 'player' && agreedToTerms(d.action))) &&
         (!(d.action.kind in ['attend','cantMakeIt','standby','skipStandby']) ||
           (d.role == 'player' && d.action.keys().hasOnly(['kind','date']) &&
             (d.action.kind == 'cantMakeIt' || d.action.date is string))) &&
@@ -269,7 +288,7 @@ service cloud.firestore {
           ? !('tournament' in d)
           : (d.tournament is string && validTid(d.tournament) &&
              exists(/databases/$(database)/documents/tournaments/$(d.tournament)))) &&
-        (!(d.action.kind in ['dayCheck','autoSettle']) && (d.role == 'organiser' ||
+        (!(d.action.kind in ['dayCheck','autoSettle','autoLock']) && (d.role == 'organiser' ||
         (d.role == 'player' && (d.action.kind in ['join','confirm','decline','withdraw','swap','respond','cantMakeIt','attend','standby','skipStandby','forgetRequest','forgetCancel'] ||
          validPlayerSettlement(d.tournament,d.action,d.week))) ||
         (d.role == 'staff' && staffAction(d.tournament,d.action) && d.action.kind in ['attendance','check','cash','prepay','incident','frame','break','timeout','lag','approve','reserveHere'])));
@@ -296,11 +315,12 @@ service cloud.firestore {
         request.resource.data.action.kind == resource.data.action.kind &&
         request.resource.data.action.keys().toSet() == resource.data.action.keys().toSet();
       allow create: if publishing() && id == control().lastOperation &&
-         request.resource.data.keys().hasOnly(['uid','role','week','tournament','ownSeat','fingerprint','revision','action','operator','at','submitted','warnings','statements','ratingHash','callups','freed','series','seriesHash']) &&
+         request.resource.data.keys().hasOnly(['uid','role','week','tournament','ownSeat','fingerprint','revision','action','operator','at','submitted','warnings','statements','ratingHash','callups','freed','series','seriesHash','fund']) &&
+         (!('fund' in request.resource.data) || getAfter(/databases/$(database)/documents/club/prizeFund).data.lastOperation == id) &&
          (request.resource.data.action.kind in ['role','correctWarning','settleSeries','forgetRequest','forgetCancel','forget']
            ? !('tournament' in request.resource.data)
            : (request.resource.data.tournament is string && validTid(request.resource.data.tournament))) &&
-         (request.resource.data.action.kind in ['dayCheck','autoSettle'] ? matchesDeadline(id,request.resource.data) : matchesRequest(id,request.resource.data)) && warningPublication(request.resource.data, id);
+         (request.resource.data.action.kind in ['dayCheck','autoSettle','autoLock'] ? matchesDeadline(id,request.resource.data) : matchesRequest(id,request.resource.data)) && warningPublication(request.resource.data, id);
     }
     // The tournament id, not just the week, so two tournaments in one week never share a key.
     function warningKey(tid, fixture, side) {
@@ -351,9 +371,23 @@ service cloud.firestore {
         (kind == 'correctWarning'
           ? op.role == 'organiser' && keys == [op.action.warning] &&
             warningAfter(op.action.warning).correctedBy == id
+          : kind == 'reopen' ? op.role == 'organiser' && withdrawnWarnings(op, keys, id)
           : (kind in ['approve','vacancy','finalReview','autoSettle']
               ? confirmedWarningPublication(op, id, keys)
               : keys.size() == 0));
+    }
+    // A result that is taken back withdraws every active warning of that match, and no other.
+    function withdrawnWarnings(op, keys, id) {
+      let prior = get(/databases/$(database)/documents/tournaments/$(op.tournament)).data;
+      let fixture = prior.fixtures[tournament().current].id;
+      let a = warningKey(prior.id, fixture, 'a');
+      let b = warningKey(prior.id, fixture, 'b');
+      return keys.hasOnly([a, b]) && withdrawn(a, keys, id) && withdrawn(b, keys, id);
+    }
+    function withdrawn(key, keys, id) {
+      let path = /databases/$(database)/documents/noShowWarnings/$(key);
+      return key in keys ? getAfter(path).data.correctedBy == id :
+        (!exists(path) || 'correctedBy' in get(path).data);
     }
     function confirmedWarningPublication(op, id, keys) {
       let prior = get(/databases/$(database)/documents/tournaments/$(op.tournament)).data;
@@ -395,8 +429,9 @@ service cloud.firestore {
     function validWarningCorrection(key) {
       let op = operation();
       let change = request.resource.data;
-      return op.role == 'organiser' && op.action.kind == 'correctWarning' && op.action.warning == key &&
-        op.get('warnings', []) == [key] &&
+      return op.role == 'organiser' && key in op.get('warnings', []) &&
+        (op.action.kind == 'reopen' ||
+          (op.action.kind == 'correctWarning' && op.action.warning == key && op.get('warnings', []) == [key])) &&
         op.action.reason is string && op.action.reason.size() >= 3 &&
         op.action.reason.size() <= 240 && op.action.reason.matches('(?s).*\\S.*') &&
         !('correctedBy' in resource.data) &&
@@ -410,6 +445,9 @@ service cloud.firestore {
       allow get, list: if organiser() ||
         (hasRole('player') && resource.data.player == request.auth.uid);
       allow create: if publishing() && validNewWarning(key, request.resource.data);
+      // A result that was taken back can end in another no-show. The new warning replaces the old one.
+      allow update: if publishing() && resource.data.operation != control().lastOperation &&
+        validNewWarning(key, request.resource.data);
       allow update: if publishing() && validWarningCorrection(key);
     }
     // A deadline request has no member grant. Only the assigned custom-token processor may submit it.
@@ -421,12 +459,13 @@ service cloud.firestore {
         d.uid == request.auth.uid && d.role == 'organiser' && d.id.matches('[a-f0-9-]{36}') &&
         validTid(d.tournament) && d.revision is int && d.at == request.time && d.pendingAt == request.time &&
         (d.action.kind == 'dayCheck' ? d.action.keys().hasOnly(['kind','date']) && d.action.date is string :
+          d.action.kind == 'autoLock' ? d.action.keys().hasOnly(['kind']) :
           d.action.kind == 'autoSettle' && d.action.keys().hasOnly(['kind','fixture']) && d.action.fixture is string);
     }
     function matchesDeadline(id,d) {
       let source = get(/databases/$(database)/documents/requests/$(d.uid)).data;
       return processorDeadline() && d.uid == request.auth.uid && d.operator == request.auth.uid &&
-        d.role == 'organiser' && d.action.kind in ['dayCheck','autoSettle'] && source.id == id &&
+        d.role == 'organiser' && d.action.kind in ['dayCheck','autoSettle','autoLock'] && source.id == id &&
         source.action == d.action && source.role == d.role && source.tournament == d.tournament &&
         source.pendingAt == d.submitted;
     }
@@ -459,6 +498,29 @@ service cloud.firestore {
       allow create, update: if publishing() && operation().action.kind in ['release','rebuild','finish']
         && request.resource.data.keys().hasOnly(['players','revision']) && request.resource.data.players.size()<=10
         && request.resource.data.revision==tournament().revision;
+    }
+    function validFund(data, op) {
+      let f = op.fund;
+      let prior = resource == null ? 0 : resource.data.balance;
+      return data.keys().hasOnly(['balance','sequence','lastOperation']) &&
+        data.lastOperation == control().lastOperation && f.prior == prior &&
+        data.sequence == (resource == null ? 1 : resource.data.sequence + 1) &&
+        f.sequence == data.sequence && data.balance is int && data.balance >= 0 &&
+        data.balance == f.balance && data.balance == prior + f.delta &&
+        (op.action.kind == 'create'
+          ? op.role == 'organiser' && f.delta < 0 && data.balance == 0 && op.action.format.carryIn == prior &&
+            op.action.fundSequence == data.sequence - 1
+          : f.delta > 0 && (op.action.kind == 'settleSeries'
+            ? op.role == 'organiser' && getAfter(/databases/$(database)/documents/series/$(op.series)).data.carry == f.delta
+            : (tournament().phase == 'Complete' && op.action.kind == 'finish') ||
+              (tournament().phase == 'Abandoned' && tournament().format.carryIn == f.delta) ||
+              (tournament().phase == 'Cancelled' && op.action.kind == 'cancel' &&
+                get(/databases/$(database)/documents/tournaments/$(op.tournament)).data.phase != 'Cancelled' &&
+                tournament().format.get('carryIn', 0) + tournament().get('fundFees', 0) == f.delta)));
+    }
+    match /club/prizeFund {
+      allow get: if canProcess() || organiser();
+      allow create, update: if publishing() && validFund(request.resource.data,operation());
     }
     match /club/control {
       allow get: if canProcess();
@@ -522,7 +584,10 @@ service cloud.firestore {
         (a.size() <= 4 || validSponsor(a[4])) && (a.size() <= 5 || validSponsor(a[5]));
     }
     function validSeries(s, sid) {
-      return s.keys().hasOnly(['id','name','tournaments','split','sponsors','phase','pot','standings','places']) &&
+      return s.keys().hasOnly(['id','name','tournaments','split','sponsors','phase','pot','standings','places','prizeFee','carry','carryIn']) &&
+        s.get('carryIn',0) is int && s.get('carryIn',0) >= 0 &&
+        s.get('prizeFee',0) is int && s.get('prizeFee',0) >= 0 && s.get('prizeFee',0) <= 2000 &&
+        s.get('carry',0) is int && s.get('carry',0) >= 0 &&
         s.id == sid && sid.matches('^[a-f0-9]{6}$') && s.name is string && s.name.size() >= 2 && s.name.size() <= 40 &&
         s.tournaments is list && s.tournaments.size() > 0 && s.tournaments.toSet().size() == s.tournaments.size() &&
         s.split is list && s.split.size() >= 1 && s.split.size() <= 5 &&
@@ -561,28 +626,73 @@ service cloud.firestore {
     // The shape of a tournament format. The worker has already checked the day plan.
     function validFormat(f) {
       return f.bracket in [4,8,16,32,64] && f.places is int && f.places >= 4 && f.places <= f.bracket &&
-        f.places > f.bracket / 2 &&
+        (f.places > f.bracket / 2 || (f.bracket == 8 && f.places == 4 && f.get('balanced',false) == true)) &&
         f.rounds.size() == (f.bracket == 4 ? 2 : f.bracket == 8 ? 3 : f.bracket == 16 ? 4 : f.bracket == 32 ? 5 : 6) &&
         f.fee is int && f.fee >= 0 && f.fee <= 2000 && f.venueCut is int && f.venueCut >= 0 && f.venueCut <= 50 &&
         f.split is list && f.split.size() >= 1 && f.split.size() <= 5 && validSponsors(f.get('sponsors', []));
     }
+    // Only the assigned processor publishes a validated organiser upload alongside its event.
+    function validArtwork(image) {
+      return image == null || (image is string && image.size() <= 163840 &&
+        image.matches('^data:image/jpeg;base64,/9j/[A-Za-z0-9+/]+={0,2}$'));
+    }
+    function artworkVersion(tid, data, action, previous) {
+      return !('banner' in action) ? data.get('bannerVersion',0) == previous :
+        data.get('bannerVersion',0) == (action.banner == null ? 0 : data.revision) &&
+        getAfter(/databases/$(database)/documents/events/$(tid)/views/banner).data.version == data.revision;
+    }
+    match /events/{tid}/views/banner {
+      allow get: if validTid(tid) && (canProcess() ||
+        (resource.data.image != null && get(/databases/$(database)/documents/publicCompetitions/$(tid)).data.published == true));
+      allow create, update: if publishingFor(tid) && operation().role == 'organiser' &&
+        operation().action.kind in ['create','edit'] &&
+        tournament().phase in ['Registration','Draw review','Confirmation'] &&
+        request.resource.data.keys().hasOnly(['version','image']) &&
+        request.resource.data.version == tournament().revision &&
+        request.resource.data.image == operation().action.banner && validArtwork(request.resource.data.image);
+    }
     function validNewTournament(tid, data) {
       let op = operation();
       let a = op.action;
-      return validTid(tid) && a.kind == 'create' && data.id == tid && data.revision == 1 &&
+      return validTid(tid) && a.kind == 'create' && data.id == tid && data.revision == 1 && artworkVersion(tid,data,a,0) &&
         data.phase == 'Registration' && data.monday == a.monday && data.name == a.name && data.allowOverlap == a.allowOverlap &&
         validFormat(data.format) && (data.format.get('sponsors', []).size() <= 3 || getAfter(/databases/$(database)/documents/publicCompetitions/$(tid)).data.format == data.format) && data.get('bar', 0) == 0 &&
         (!('format' in a) || data.format == a.format) &&
+        (!('carryIn' in data.format) || op.fund.delta == -data.format.carryIn) &&
         tid == data.monday + '-' + tid.split('-')[3] && control().lastOperation.matches(tid.split('-')[3] + '.*');
+    }
+    function validEdit(tid, a, b, op) {
+      let change = op.action;
+      let mirror = getAfter(/databases/$(database)/documents/publicCompetitions/$(tid)).data;
+      return op.role == 'organiser' && a.phase == b.phase && b.phase in ['Registration','Draw review','Confirmation'] &&
+        a.diff(b).affectedKeys().hasOnly(['bannerVersion','name','monday','allowOverlap','format','auditWeeks','planRevision','revision','lastOperation','activity','potPublished']) &&
+        a.name == change.name && a.name.size() >= 2 && a.name.size() <= 40 &&
+        mirror.name == a.name && mirror.format == a.format && mirror.monday == a.monday &&
+        ('plan' in change
+          ? b.phase == 'Registration' && b.entries.size() == 0 && b.players == 0 &&
+            a.planRevision == a.revision && a.monday == change.plan.monday &&
+            a.allowOverlap == change.plan.get('allowOverlap', b.allowOverlap) &&
+            a.format == change.plan.format && validFormat(a.format) &&
+            a.format.get('carryIn',0) == b.format.get('carryIn',0) &&
+            (!('series' in b) || a.format.fee == b.format.fee) &&
+            // A new revision requires a fresh window. Its own rule verifies every timestamp.
+            getAfter(/databases/$(database)/documents/registrationWindows/$(tid)).data.planRevision == a.revision
+          : a.monday == b.monday && a.allowOverlap == b.allowOverlap &&
+            a.get('planRevision',0) == b.get('planRevision',0) &&
+            a.format.diff(b.format).affectedKeys().hasOnly(['sponsors']) &&
+            a.format.get('sponsors',[]) == change.get('sponsors',b.format.get('sponsors',[])) &&
+            validSponsors(a.format.get('sponsors',[])));
     }
     function validTournamentUpdate(tid, a, b) {
       let op = operation();
-      return a.id == tid && a.revision == b.revision + 1 && a.monday == b.monday &&
-        a.name == b.name && a.allowOverlap == b.allowOverlap && a.get('series','') == b.get('series','') &&
+      return a.id == tid && artworkVersion(tid,a,op.action,b.get('bannerVersion',0)) && a.revision == b.revision + 1 && a.get('series','') == b.get('series','') &&
+        (op.action.kind == 'edit' ? validEdit(tid,a,b,op) :
+        a.monday == b.monday && a.name == b.name && a.allowOverlap == b.allowOverlap &&
+        a.get('planRevision',0) == b.get('planRevision',0) &&
         (a.format == b.format || (op.action.kind == 'sponsors' && op.role == 'organiser' &&
           b.phase in ['Registration','Draw review','Confirmation'] && a.phase == b.phase &&
           a.format.diff(b.format).affectedKeys().hasOnly(['sponsors']) &&
-          a.format.sponsors == op.action.sponsors && validSponsors(a.format.sponsors) && getAfter(/databases/$(database)/documents/publicCompetitions/$(tid)).data.format == a.format));
+          a.format.sponsors == op.action.sponsors && validSponsors(a.format.sponsors) && getAfter(/databases/$(database)/documents/publicCompetitions/$(tid)).data.format == a.format)));
     }
     // A tournament's private state. Only the processor reads it, and only the operation in progress writes it.
     match /tournaments/{tid} {
@@ -639,7 +749,9 @@ service cloud.firestore {
     }
     function validBoard(tid, data) {
       let t = tournament();
-      return validTid(tid) && data.keys().hasOnly(['published','matches','phase','monday','id','name','format','pot','series']) &&
+      return validTid(tid) && data.keys().hasOnly(['published','matches','phase','monday','id','name','format','pot','series','planRevision','bannerVersion']) &&
+        data.get('bannerVersion',0) == t.get('bannerVersion',0) &&
+        data.get('planRevision',0) == t.get('planRevision',0) &&
         data.get('format', t.format) == t.format && sponsorTail(t.format.get('sponsors', [])) && data.get('pot', t.pot) == t.pot && data.get('series','') == t.get('series','') &&
         data.published == true && data.phase == t.phase && data.id == tid && data.name == t.name && data.monday == t.monday &&
         ((t.phase in ['Registration','Draw review','Cancelled'] && data.matches == []) ||
@@ -658,7 +770,7 @@ service cloud.firestore {
         e['keys'].p256dh is string && e['keys'].p256dh.size() <= 200 &&
         e['keys'].auth is string && e['keys'].auth.size() <= 100 &&
         e.createdAt is timestamp &&
-        (e in old || (e.createdAt >= request.time - duration.value(10, 'm') && e.createdAt <= request.time + duration.value(10, 'm')));
+        (e in old || (e.createdAt >= request.time - duration.value(1, 'd') && e.createdAt <= request.time + duration.value(1, 'd')));
     }
     function validDevices(d, old) {
       let l = d.endpoints;

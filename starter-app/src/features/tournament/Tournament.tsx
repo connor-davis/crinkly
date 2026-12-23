@@ -1,7 +1,12 @@
+import { ClubEmpty } from "../../components/ClubEmpty";
 // Main tournament screen: sends organiser and staff actions, tracks requests and picks the right panel.
 import { useState, useRef, useEffect, useContext } from "react";
-import { Link } from "@tanstack/react-router";
-import { ChevronRight } from "lucide-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { ArrowLeft, ChevronRight, Pencil, Plus } from "lucide-react";
+import { Button } from "../../components/ui/button";
+import { finished, tournamentId } from "../../domain/tournaments";
+import { CancelTournament } from "../operations/OpsPayments";
+import { CreateTournament } from "./CreateTournament";
 import { Card } from "../../components/ui/card";
 import { Bout } from "../bracket/Bracket";
 import { NoShowWarnings } from "../operations/NoShowWarnings";
@@ -11,10 +16,12 @@ import {
   PlayerSettlement,
 } from "../operations/Operations";
 import { areas, type Match } from "../../app/model";
+import { plainError } from "./tournamentShared";
 import { type Role } from "../../app/demo";
 import { type Action, type Desk, clubActions } from "../../domain/desk";
 import { weekDates } from "../../domain/week";
-import { dayName, roundSize } from "../../domain/format";
+import { knockoutCheckIns } from "../../domain/week";
+import { roundSize } from "../../domain/format";
 import { formatOf } from "../operations/OpsShared";
 import { call } from "../../app/api";
 import { RejectedRequest } from "../../processor/requests";
@@ -25,12 +32,18 @@ import { tools } from "./TournamentSettings";
 import { Member, Removals } from "./MemberRow";
 import { SeriesCard } from "./Series";
 import { TournamentDetails } from "./TournamentDetails";
-import { SponsorSettings } from "./SponsorSettings";
+import { SponsorSettings, TournamentEdit } from "./SponsorSettings";
 import { DayCheckCard } from "./DayCheckCard";
 import { Entry } from "./PlayerEntry";
 import { Stage } from "./Stage";
 import { TournamentList } from "./TournamentList";
 import { publicBoard } from "../../app/sessionContext";
+import {
+  allow,
+  canAsk,
+  dismissReminder,
+  recentlyDismissed,
+} from "../alerts/subscribe";
 
 // Re-exported so other screens can import Settings from this file.
 export { Settings } from "./TournamentSettings";
@@ -56,13 +69,17 @@ const savedMessage = (revision?: number) =>
 const requestStatus = z.object({
   id: z.string(),
   pendingAt: z.unknown().optional(),
-  action: z.object({ kind: z.string() }).optional(),
+  action: z
+    .object({ kind: z.string(), monday: z.string().optional() })
+    .optional(),
   error: z.string().optional(),
   result: z.number().optional(),
 });
 
 // Main tournament screen. It shows the right panel for the role and sends actions to the server.
 export function Tournament({
+  creating,
+  editing,
   paused,
   role,
   uid,
@@ -73,6 +90,8 @@ export function Tournament({
   profileName,
   matches,
 }: {
+  creating: boolean;
+  editing: boolean;
   matches: Match[];
   practice: boolean;
   profileName?: string;
@@ -85,7 +104,12 @@ export function Tournament({
 }) {
   // Local state: is a request running, and the last message to show.
   const [busy, setBusy] = useState(false),
-    [notice, setNotice] = useState("");
+    [notice, setNotice] = useState(""),
+    [failed, setFailed] = useState(false);
+  const [reminder, setReminder] = useState("");
+  const navigate = useNavigate();
+  const manage = role === "organiser" && path === "/organiser/tournament";
+  const { tournament, tournaments, format, series } = useContext(publicBoard);
 
   // Key for remembering this tab's pending request across reloads.
   const trackingKey = "crinkly.pending." + uid;
@@ -112,9 +136,55 @@ export function Tournament({
     if (latest && !latest.pendingAt && latest.id === waiting) {
       if (latest.action?.kind === "incident" && latest.result && !latest.error)
         setSavedIncident(latest.id);
+      // A later event won't become the featured one. Follow this tab's verified creation.
+      if (
+        manage &&
+        (tournament || creating) &&
+        latest.action?.kind === "create" &&
+        latest.action.monday &&
+        latest.result &&
+        !latest.error
+      ) {
+        const id = tournamentId(latest.action.monday, latest.id);
+        if (
+          tournament !== id ||
+          (creating && pendingRequest(trackingKey) === waiting)
+        ) {
+          setWaiting("");
+          void navigate({
+            to: "/organiser/tournament",
+            search: { t: id },
+            replace: true,
+          });
+        }
+      }
+      if (
+        editing &&
+        latest.action?.kind === "edit" &&
+        latest.result &&
+        !latest.error
+      ) {
+        setWaiting("");
+        setNotice("Tournament updated");
+        void navigate({
+          to: "/organiser/tournament",
+          search: { t: tournament },
+          replace: true,
+        });
+      }
       pendingRequest(trackingKey, "");
     }
-  }, [latest, request, trackingKey, waiting]);
+  }, [
+    latest,
+    request,
+    trackingKey,
+    waiting,
+    manage,
+    tournament,
+    navigate,
+    creating,
+    editing,
+  ]);
 
   // Pick the one status line to show under the title.
   const status = request?.error
@@ -131,9 +201,22 @@ export function Tournament({
             ? savedMessage(latest.result)
             : "Awaiting a decision."))
         : notice;
+  const isError =
+    !!status &&
+    (!!request?.error ||
+      status === latest?.error ||
+      (failed && status === notice));
+
+  // After an action, bring the result into view and move focus to it.
+  const line = useRef<HTMLParagraphElement>(null);
+  const acted = useRef(false);
+  useEffect(() => {
+    if (!status || !acted.current) return;
+    line.current?.focus({ preventScroll: true });
+    line.current?.scrollIntoView({ block: "nearest" });
+  }, [status]);
   // The shared desk state, and the tournament it belongs to.
   const d = desk;
-  const { tournament, tournaments, format, series } = useContext(publicBoard);
 
   // The last request sent, so a retry can reuse the same request id.
   const pending = useRef<{ key: string; id: string } | null>(null);
@@ -157,14 +240,32 @@ export function Tournament({
     setBusy(true);
     setWaiting("");
     setNotice("");
+    setFailed(false);
+    acted.current = true;
+    // Ask from the submit gesture. Never wait for permission before sending the entry.
+    if (action.kind === "join" && canAsk() && !recentlyDismissed()) {
+      void allow(uid)
+        .then((message) => {
+          if (Notification.permission === "default") dismissReminder();
+          setReminder(message);
+        })
+        .catch(() =>
+          setReminder("Could not turn on notifications. Try again in Alerts."),
+        );
+    }
     try {
       // Reuse the same id for an identical action, so a retry cannot double-submit.
       const club = (clubActions as readonly string[]).includes(action.kind);
-      const key = JSON.stringify([d.revision, action, tournament]);
+      const key = JSON.stringify(
+        club ? [action] : [d.revision, action, tournament],
+      );
       if (pending.current?.key !== key)
         pending.current = { key, id: crypto.randomUUID() };
       pendingRequest(trackingKey, pending.current.id);
       setWaiting(pending.current.id);
+      // Keep the cancelled event and its refund link in view if another event becomes featured.
+      if (action.kind === "cancel" && tournament)
+        await navigate({ to: path, search: { t: tournament }, replace: true });
       // Club-wide actions belong to no tournament, so they carry no tournament, week or revision.
       const result = await call("act", {
         week: club ? "" : d.monday,
@@ -177,11 +278,8 @@ export function Tournament({
       setNotice(result.pending ? "" : savedMessage(result.revision));
     } catch (e) {
       if (e instanceof RejectedRequest) pending.current = null;
-      setNotice(
-        e instanceof Error
-          ? e.message
-          : "Could not confirm the update. Review before retrying.",
-      );
+      setFailed(true);
+      setNotice(plainError(e));
     } finally {
       setBusy(false);
     }
@@ -211,32 +309,103 @@ export function Tournament({
   return (
     <div className="settings workspace">
       <h1>
-        {secondary
-          ? title
-          : users
-            ? "Users and roles"
-            : role === "staff"
-              ? "Match desk"
-              : role === "player"
-                ? "My entry"
-                : d?.monday
-                  ? "Tournament"
-                  : "New tournament"}
+        {editing
+          ? "Edit tournament"
+          : creating
+            ? "New tournament"
+            : secondary
+              ? title
+              : users
+                ? "Users and roles"
+                : role === "staff"
+                  ? "Match desk"
+                  : role === "player"
+                    ? "My entry"
+                    : d?.monday
+                      ? "Tournament"
+                      : "New tournament"}
       </h1>
       <p>
-        {users
-          ? "Change access for other accounts. Your own role stays protected."
-          : d?.monday
-            ? weekDates(d.monday, d.format).range + " · " + d.phase
-            : role === "organiser"
-              ? "Set the dates for the next Crinkly Waterfall championship."
-              : "Crinkly Waterfall · Pool Championship"}
+        {editing
+          ? tournaments?.find((t) => t.id === tournament)?.name
+          : creating
+            ? "Choose dates and registration times for a separate tournament."
+            : users
+              ? "Change access for other accounts. Your own role stays protected."
+              : d?.monday
+                ? weekDates(d.monday, d.format).range + " · " + d.phase
+                : role === "organiser"
+                  ? "Set the dates for the next Crinkly Waterfall championship."
+                  : "Crinkly Waterfall · Pool Championship"}
       </p>
+      {manage && (
+        <div className="mb-5 flex flex-wrap gap-3">
+          {!editing && !creating && (
+            <Button asChild variant="outline">
+              <Link to="/tournaments">
+                <ArrowLeft /> Tournaments
+              </Link>
+            </Button>
+          )}
+          {!editing &&
+            !creating &&
+            d &&
+            ["Registration", "Draw review", "Confirmation"].includes(
+              d.phase,
+            ) && (
+              <Button asChild variant="outline">
+                <Link
+                  to="/organiser/tournament"
+                  search={{ t: tournament, edit: true }}
+                >
+                  <Pencil /> Edit tournament
+                </Link>
+              </Button>
+            )}
+          {d &&
+            (editing ||
+              creating ||
+              (d.phase !== "Setup" && !finished(d.phase))) && (
+              <Button
+                asChild
+                variant={creating || editing ? "outline" : "default"}
+              >
+                {creating && !tournament ? (
+                  <Link to="/tournaments">
+                    <ArrowLeft /> Back to tournaments
+                  </Link>
+                ) : creating || editing ? (
+                  <Link to="/organiser/tournament" search={{ t: tournament }}>
+                    <ArrowLeft /> Back to tournament
+                  </Link>
+                ) : (
+                  <Link
+                    to="/organiser/tournament"
+                    search={{ t: tournament, create: true }}
+                  >
+                    <Plus /> New tournament
+                  </Link>
+                )}
+              </Button>
+            )}
+        </div>
+      )}
       {status && !paused && (
-        <p role="status" className="gold">
+        <p
+          ref={line}
+          tabIndex={-1}
+          role={isError ? "alert" : "status"}
+          className={
+            "scroll-mt-20 " +
+            (isError
+              ? "mb-4 rounded-md border border-red-400 bg-red-950/50 p-3 text-red-100"
+              : "gold")
+          }
+        >
           {status}
         </p>
       )}
+      {reminder && <p role="status">{reminder}</p>}
       {offline && (
         <p role="alert">
           {drafting ? "Offline · Draft only" : "Offline · Changes are disabled"}
@@ -248,6 +417,8 @@ export function Tournament({
         )}
       {role === "player" && path === "/player/receipts" ? (
         <PlayerReceipts key={uid} uid={uid} credit={!!d?.myCredit} />
+      ) : role === "player" && !tournament ? (
+        <ClubEmpty />
       ) : !request ? (
         <p role="status">Checking your latest request…</p>
       ) : !d ? (
@@ -257,15 +428,31 @@ export function Tournament({
             {role === "staff"
               ? "The match desk opens when the organiser starts the next competition."
               : "Choose your qualifier times here once registration opens. " +
-                dayName(format.rounds[1].date) +
-                " check-in is at " +
-                format.rounds[1].start +
+                knockoutCheckIns(format)
+                  .map((c) => c.label + " check-in is at " + c.start)
+                  .join(". ") +
                 "."}
           </p>
           <Link className="textLink" to="/schedule">
             Playing schedule <ChevronRight size={16} />
           </Link>
         </Card>
+      ) : creating || editing ? (
+        <fieldset
+          className="min-w-0"
+          disabled={paused || busy || queued || request.error || offline}
+        >
+          <Card className="settingPanel tournamentEditor">
+            {editing ? (
+              <TournamentEdit key={tournament} d={d} send={send} />
+            ) : (
+              <CreateTournament
+                send={send}
+                d={finished(d.phase) ? d : undefined}
+              />
+            )}
+          </Card>
+        </fieldset>
       ) : (
         <fieldset
           disabled={
@@ -323,7 +510,16 @@ export function Tournament({
                   disabled={offline || busy || queued}
                 />
               )}
-              <Card className="settingPanel">
+              <Card
+                className={
+                  role === "organiser" &&
+                  ["Setup", "Complete", "Abandoned", "Cancelled"].includes(
+                    d.phase,
+                  )
+                    ? "settingPanel tournamentEditor"
+                    : "settingPanel"
+                }
+              >
                 {path === "/organiser/draw" &&
                 ["Playing", "Reconciliation", "Complete", "Abandoned"].includes(
                   d.phase,
@@ -355,50 +551,48 @@ export function Tournament({
                     admin={role === "organiser"}
                   />
                 )}
+                {manage && <CancelTournament d={d} send={send} />}
               </Card>
-              <Card className="settingPanel">
-                {d.phase === "Setup" ? (
-                  <p>Create a tournament to open registration.</p>
-                ) : (
-                  <>
-                    <h2>Field overview</h2>
-                    {role === "organiser" && (
-                      <>
-                        <Link to="/organiser/payments" className="textLink">
-                          Cash and refunds <ChevronRight size={16} />
-                        </Link>
-                        <Link to="/organiser/review" className="textLink">
-                          Review decisions <ChevronRight size={16} />
-                        </Link>
-                        {!!d.reservesList?.length && (
-                          <p>Reserves · {d.reservesList.join(" · ")}</p>
-                        )}
-                      </>
-                    )}
-                    {role === "staff" && (
-                      <Link to="/staff/attendance" className="textLink">
-                        Advance cash and arrivals <ChevronRight size={16} />
+              {!["Setup", "Cancelled"].includes(d.phase) && (
+                <Card className="settingPanel">
+                  <h2>Field overview</h2>
+                  {role === "organiser" && (
+                    <>
+                      <Link to="/organiser/payments" className="textLink">
+                        Cash and refunds <ChevronRight size={16} />
                       </Link>
-                    )}
-                    <p>
-                      {d.players} entries · {d.confirmed} confirmed ·{" "}
-                      {d.waiting} reserves
-                    </p>
-                    {role !== "player" && <p>Retained fees · R{d.pot}</p>}
-                    <Link to="/bracket" className="textLink">
-                      View bracket <ChevronRight size={16} />
+                      <Link to="/organiser/review" className="textLink">
+                        Review decisions <ChevronRight size={16} />
+                      </Link>
+                      {!!d.reservesList?.length && (
+                        <p>Reserves · {d.reservesList.join(" · ")}</p>
+                      )}
+                    </>
+                  )}
+                  {role === "staff" && (
+                    <Link to="/staff/attendance" className="textLink">
+                      Advance cash and arrivals <ChevronRight size={16} />
                     </Link>
-                    {d.activity?.length ? (
-                      <>
-                        <h2>Recent activity</h2>
-                        {d.activity.slice(0, 6).map((line) => (
-                          <small key={line}>{line}</small>
-                        ))}
-                      </>
-                    ) : null}
-                  </>
-                )}
-              </Card>
+                  )}
+                  <p>
+                    {d.players} {d.players === 1 ? "entry" : "entries"} ·{" "}
+                    {d.confirmed} confirmed · {d.waiting}{" "}
+                    {d.waiting === 1 ? "reserve" : "reserves"}
+                  </p>
+                  {role !== "player" && <p>Cash kept by the bar · R{d.pot}</p>}
+                  <Link to="/bracket" className="textLink">
+                    View bracket <ChevronRight size={16} />
+                  </Link>
+                  {d.activity?.length ? (
+                    <>
+                      <h2>Recent activity</h2>
+                      {d.activity.slice(0, 6).map((line) => (
+                        <small key={line}>{line}</small>
+                      ))}
+                    </>
+                  ) : null}
+                </Card>
+              )}
               {role === "player" && (
                 <PlayerSettlement key={d.monday} d={d} send={send} />
               )}

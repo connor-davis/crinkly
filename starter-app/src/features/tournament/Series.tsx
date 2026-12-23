@@ -69,11 +69,14 @@ export function SeriesPage({ id }: { id: string }) {
       </p>
       {record.cached && <p role="status">Offline · Saved standings</p>}
       <p>
-        Final pool R{prizePool(s.pot, s.sponsors)} · Prize split{" "}
+        Final pool R{prizePool(s.pot, s.sponsors, s.carryIn)} · Prize split{" "}
         {s.split.map((v, i) => "place " + (i + 1) + ": " + v + "%").join(" · ")}
         . Shared places share the occupied prize shares.
       </p>
       <SponsorOffers sponsors={s.sponsors} />
+      {!!s.carryIn && <p>From the prize fund · R{s.carryIn}</p>}
+      {s.prizeFee !== undefined && <p>Prize unit · R{s.prizeFee || 1}</p>}
+      {s.carry !== undefined && <p>Prize fund carry-over · R{s.carry}</p>}
       {s.tournaments.map((tid) => {
         const offers = tournaments?.find((t) => t.id === tid)?.format?.sponsors;
         return offers?.length ? (
@@ -144,6 +147,8 @@ export function SeriesCard({ id, send }: { id: string; send: Send }) {
       <p>
         Series pot R{s.pot} · {s.phase}
       </p>
+      {s.prizeFee !== undefined && <p>Prize unit · R{s.prizeFee || 1}</p>}
+      {s.carry !== undefined && <p>Prize fund carry-over · R{s.carry}</p>}
       {s.tournaments.map((tid) => (
         <p key={tid}>
           {tournaments?.find((t) => t.id === tid)?.name ?? tid} ·{" "}

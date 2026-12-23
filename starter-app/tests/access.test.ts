@@ -27,6 +27,7 @@ import {
 import { it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { demoTournament } from "../src/app/demo";
+import { termsVersion } from "../src/domain/terms";
 
 it("keeps indexes for the queue, audit, officials and completed history", () => {
   const config = JSON.parse(readFileSync("firestore.indexes.json", "utf8"));
@@ -140,6 +141,7 @@ it("limits public reads, isolates duties and prevents official client writes", a
       available: ["Q2"],
       preferred: "Q2",
       knockouts: true,
+      terms: termsVersion,
       receivedAt: serverTimestamp(),
     };
 
@@ -170,12 +172,17 @@ it("limits public reads, isolates duties and prevents official client writes", a
       { available: ["Q9"] },
       { preferred: "Q3" },
       { knockouts: false },
+      { terms: "2020-01-01" },
       { receivedAt: Timestamp.fromMillis(100) },
       { role: "staff" },
       { priority: true },
     ]) {
       await assertFails(setDoc(doc(player, path), { ...data, ...invalid }));
     }
+
+    // An application with no Terms version at all is refused too.
+    const { terms: _terms, ...unsigned } = data;
+    await assertFails(setDoc(doc(player, path), unsigned));
 
     // Two copies of the same write race. Only one may succeed.
     const results = await Promise.allSettled(
@@ -341,6 +348,18 @@ it("limits public reads, isolates duties and prevents official client writes", a
         pendingAt: serverTimestamp(),
         at: serverTimestamp(),
       });
+    // Exercise Firestore directly, independently of the client command schema.
+    const join = { name: "Morgan", slots: [0], preferred: 0, knockouts: true };
+    await assertFails(send("demo-player", "join", join));
+    await assertFails(
+      send("demo-player", "join", { ...join, terms: "2020-01-01" }),
+    );
+    await assertSucceeds(
+      send("demo-player", "join", { ...join, terms: termsVersion }),
+    );
+    await env.withSecurityRulesDisabled((ctx) =>
+      deleteDoc(doc(ctx.firestore(), "requests/demo-player")),
+    );
     await assertSucceeds(send("demo-player", "cantMakeIt"));
     await assertFails(send("demo-staff", "cantMakeIt"));
     await assertFails(send("demo-staff", "approveRefund", { reference: "R1" }));

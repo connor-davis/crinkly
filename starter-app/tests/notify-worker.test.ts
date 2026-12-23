@@ -29,10 +29,10 @@ import { night } from "./helpers/matchNight";
 
 // A push sender that records what it was given. Devices listed in `fail` are refused with that status.
 function recorder(fail: Record<string, number> = {}) {
-  const sent: { device: Device; payload: string }[] = [];
+  const sent: { device: Device; payload: string; expiresAt?: number }[] = [];
   const push: Push = {
-    send: async (device, payload) => {
-      sent.push({ device, payload });
+    send: async (device, payload, expiresAt) => {
+      sent.push({ device, payload, expiresAt });
       const statusCode = fail[device.endpoint];
       if (statusCode) throw Object.assign(new Error("refused"), { statusCode });
     },
@@ -144,6 +144,44 @@ it("puts a due day-before notice in the inbox exactly once across two runs, and 
       answerWindow(state, state.monday).open - 1,
     );
     expect((await inbox(machine, uid)).length).toBe(before);
+  } finally {
+    await env.cleanup();
+  }
+});
+
+it("reminds only unanswered players and reserves once, even across worker restarts", async () => {
+  const { env, machine } = await open();
+  try {
+    const s = night();
+    const [pending, yes, no, alsoYes] = askedPlayers(s, s.monday);
+    const [reserve, answered] = s.reserves!;
+    const { open, deadline } = answerWindow(s, s.monday);
+    const reminder = deadline - 7200000;
+    const { push, sent } = recorder();
+    for (const uid of [...s.seats, ...s.reserves!])
+      await subscribe(env, uid, ["https://push.example/" + uid]);
+    await deliverDue(machine, push, [s], open);
+    expect(sent).toHaveLength(6);
+    expect(sent.every((p) => p.expiresAt === reminder)).toBe(true);
+    s.answers = {
+      [s.monday]: {
+        [yes]: "yes",
+        [no]: "no",
+        [alsoYes]: "yes",
+        [answered]: "skip",
+      },
+    };
+    await deliverDue(machine, push, [s], reminder);
+    await deliverDue(machine, push, [s], reminder + 60000);
+    await deliverDue(machine, push, [s], deadline + 1);
+    expect(sent.slice(6).map((p) => [p.device.endpoint, p.expiresAt])).toEqual([
+      ["https://push.example/" + pending, deadline],
+      ["https://push.example/" + reserve, deadline],
+    ]);
+    for (const uid of [...s.seats, ...s.reserves!])
+      expect(await inbox(machine, uid)).toHaveLength(
+        [pending, reserve].includes(uid) ? 2 : 1,
+      );
   } finally {
     await env.cleanup();
   }

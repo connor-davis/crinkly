@@ -40,6 +40,21 @@ function Calendar({
         className,
       )}
       captionLayout={captionLayout}
+      labels={{
+        labelDayButton: (date, modifiers) =>
+          [
+            date.toLocaleDateString("en-GB", {
+              day: "numeric",
+              month: "long",
+              year: "numeric",
+            }),
+            date.toLocaleDateString("en-GB", { weekday: "long" }),
+            modifiers.today && "today",
+            modifiers.selected && "selected",
+          ]
+            .filter(Boolean)
+            .join(", "),
+      }}
       formatters={{
         formatMonthDropdown: (date) =>
           date.toLocaleString("default", { month: "short" }),

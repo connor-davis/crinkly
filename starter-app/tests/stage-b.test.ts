@@ -12,10 +12,12 @@ import {
   autoSettleGrace,
   calendar,
 } from "../src/domain/calendar";
-import { layout, slots } from "../src/domain/format";
+import { defaultFormat, ids, layout, slots } from "../src/domain/format";
 import { notices } from "../src/domain/notices";
 import { confirmedNoShows } from "../src/domain/noShowWarnings";
 import { deadlineWork } from "../src/processor/deadlines";
+import { knockoutAgreement, knockoutCheckIns } from "../src/domain/week";
+import { termsVersion } from "../src/domain/terms";
 
 const monday = "2027-02-08";
 
@@ -61,6 +63,44 @@ const present = (s: State, side: "a" | "b") => {
 };
 
 describe("day-before answers", () => {
+  it("only asks players who can reach the knockout matches on a split date", () => {
+    const s = night();
+    s.format = defaultFormat(monday);
+    const qf = s.format.rounds[1];
+    qf.days = ["2027-02-12", "2027-02-13"];
+    qf.settings = qf.days.map((date) => ({
+      date,
+      start: "17:30",
+      finish: "20:10",
+      minutes: 40,
+      tables: 1,
+      matches: 2,
+    }));
+    qf.settings[1].start = "18:00";
+    expect(knockoutCheckIns(s.format).map((c) => c.start)).toEqual([
+      "17:30",
+      "18:00",
+    ]);
+    expect(knockoutAgreement(s.format)).toContain(
+      "Fri 12 Feb by 17:30 or Sat 13 Feb by 18:00",
+    );
+    s.format.rounds[2].date = "2027-02-14";
+    s.format.rounds[3].date = "2027-02-14";
+    s.seats = Array.from({ length: 16 }, (_, i) => "p" + i);
+    s.fixtures = ids(s.format).map((id, i) => ({
+      ...s.fixtures[0],
+      id,
+      slot: i < 8 ? i : undefined,
+      seats: i < 8 ? [2 * i, 2 * i + 1] : [-1, -1],
+    }));
+    const friday = askedPlayers(s, qf.days[0]);
+    const saturday = askedPlayers(s, qf.days[1]);
+    expect(friday).toHaveLength(8);
+    expect(friday).toEqual(["p0", "p1", "p6", "p7", "p8", "p9", "p14", "p15"]);
+    expect(saturday).toHaveLength(8);
+    expect(new Set([...friday, ...saturday])).toEqual(new Set(s.seats));
+    expect(askedPlayers(s, "2027-02-14")).toEqual(s.seats);
+  });
   it("opens at noon, includes the deadline and refuses early or late server receipts", () => {
     const s = night();
     const { open, deadline } = answerWindow(s, monday);
@@ -142,6 +182,26 @@ describe("day-before answers", () => {
     cancelled = day(answer(cancelled, cancelled.seats[0], "cantMakeIt"));
     expect(cancelled.payments![0].state).toBe("Refund requested");
     expect([cancelled.pot, cancelled.bar]).toEqual([135, 15]);
+  });
+
+  it("honours timely notice even if staff enter the advance receipt afterwards", () => {
+    let s = yes(night(150, 10));
+    const uid = s.seats[0];
+    const reference = "ADV-LATE-RECORD";
+    s = answer(s, uid, "cantMakeIt");
+    s = decide(
+      s,
+      { kind: "prepay", seat: 0, reference },
+      answerWindow(s, monday).open + 1,
+    );
+    const released = day(s);
+    expect(released.payments![0].state).toBe("Refund requested");
+    expect([released.pot, released.bar]).toEqual([135, 15]);
+    const approved = decide(released, { kind: "approveRefund", reference });
+    expect([approved.pot, approved.bar]).toEqual([0, 0]);
+    expect(approved.payments![0].state).toBe("Refund due");
+    const refused = decide(released, { kind: "declineRefund", reference });
+    expect([refused.pot, refused.bar]).toEqual([0, 150]);
   });
 
   it("keeps knockout players who say no or leave their check unanswered", () => {
@@ -414,6 +474,7 @@ describe("arrival cutoffs", () => {
           name: "Entrant " + String.fromCharCode(65 + i),
           slots: slots(f).map((_, i) => i),
           knockouts: true,
+          terms: termsVersion,
         },
         undefined,
         "e" + i,
@@ -503,6 +564,51 @@ describe("notices and projections", () => {
         (n) => n.uid === s.seats[0],
       ),
     ).toBe(false);
+  });
+
+  it("sends only the current prompt for scheduled slots, excluding declined and expired offers", () => {
+    const s = night();
+    const { open, deadline } = answerWindow(s, monday);
+    const reminder = deadline - 2 * 60 * 60 * 1000;
+    const [available, wrongTime] = s.reserves!;
+    s.entries.find((e) => e.player === wrongTime)!.available = [
+      s.fixtures[1].slot!,
+    ];
+    s.fixtures[1].slot = 2; // That time on Monday is now unused.
+    expect(project(s, "player", wrongTime).dayChecks).toEqual([]);
+    expect(
+      project(s, "player", available).dayChecks?.map((c) => c.date),
+    ).toEqual([monday, "2027-02-09"]);
+    const [first, second] = askedPlayers(s, monday);
+    expect(notices(s, reminder - 1).map((n) => n.uid)).toEqual([
+      first,
+      second,
+      available,
+    ]);
+    expect(notices(s, reminder).map((n) => [n.uid, n.purpose])).toEqual([
+      [first, "checkReminder"],
+      [second, "checkReminder"],
+      [available, "standbyReminder"],
+    ]);
+    expect(notices(s, open)[0].body).toContain(s.fixtures[0].time);
+    expect(notices(s, reminder)[0].body).toContain("20:00 SAST");
+    expect(notices(s, deadline + 1)).toEqual([]);
+    expect(notices(s, answerWindow(s, "2027-02-10").open)).toEqual([]);
+    s.phase = "Confirmation";
+    s.acknowledgements = [];
+    s.declines = [first];
+    s.deadlines = s.seats.map(() => reminder - 1);
+    expect(notices(s, open).map((n) => n.uid)).toEqual([second, available]);
+    expect(notices(s, reminder).map((n) => n.uid)).toEqual([available]);
+    // A cancelled event sends no prompts, only one message each to say so.
+    s.phase = "Cancelled";
+    const cancelled = notices(s, reminder);
+    expect(new Set(cancelled.map((n) => n.purpose))).toEqual(
+      new Set(["cancelled"]),
+    );
+    expect(cancelled.map((n) => n.uid).sort()).toEqual(
+      s.entries.map((e) => e.player).sort(),
+    );
   });
 
   it("announces call-ups, freed places and refund decisions with stable purposes", () => {

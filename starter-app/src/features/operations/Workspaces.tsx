@@ -60,15 +60,6 @@ export function Workspace({ path, uid, matches }: WorkspaceProps) {
               <Registration key={uid} uid={uid} />
             </section>
             <Panel title="Registration schedule">
-              <Facts
-                items={[
-                  ["Returning reserves", "Monday 12:00 to Tuesday 20:00"],
-                  ["Public registration", "Wednesday 12:00 to Thursday 20:00"],
-                  ["Approved draw release", "Friday 12:00"],
-                  ["Ordinary swaps close", "Sunday 18:00"],
-                  ["Final lock", "Sunday 20:00"],
-                ]}
-              />
               <p>
                 Choose at least one qualifying slot and confirm you can check in
                 on the knockout day.

@@ -1,5 +1,11 @@
 // Browser tests for the whole app: sign-in, routes, live scores, staff and organiser tools, offline drafts and rulebooks.
-import { memberPath, communityPath, inboxPath } from "../src/app/paths";
+import {
+  memberPath,
+  communityPath,
+  inboxPath,
+  subscriptionPath,
+} from "../src/app/paths";
+import { termsVersion } from "../src/domain/terms";
 import { choose, fits, googleAccount } from "./interactions";
 import { test, expect, type Page } from "@playwright/test";
 import { initializeApp } from "firebase-admin/app";
@@ -46,6 +52,7 @@ async function quickSignIn(page: Page, name: string | RegExp) {
 for (const path of [
   "/",
   "/tv",
+  "/tournaments",
   "/leaderboard",
   "/matches/Q1",
   "/organiser/tournament",
@@ -82,6 +89,76 @@ for (const path of [
     },
   );
 }
+
+test("only staff stay signed in after the tab closes", async ({
+  context,
+}, info) => {
+  test.setTimeout(90000);
+  for (const [name, stays] of [
+    ["Staff", true],
+    ["Player", false],
+    ["Organiser", false],
+  ] as const) {
+    const first = await context.newPage();
+    await first.goto("/app/");
+    await quickSignIn(first, name);
+    await expect(first.locator(".appFrame")).toBeVisible();
+
+    // Wait until the sign-in is held where this role keeps it, then close the tab.
+    const kept = () =>
+      first.evaluate(() =>
+        Object.keys(localStorage).some((k) =>
+          k.startsWith("firebase:authUser:"),
+        ),
+      );
+    await expect.poll(kept).toBe(stays);
+    await first.close();
+    const next = await context.newPage();
+    await next.goto("/app/");
+    await expect(
+      next.locator(stays ? ".appFrame" : ".authScene"),
+    ).toBeVisible();
+
+    // Staff who sign out are forgotten too, in every tab, and so is a new person who signs in after them.
+    if (stays) {
+      const other = await context.newPage();
+      await other.goto("/app/");
+      await expect(other.locator(".appFrame")).toBeVisible();
+      await next.goto("/app/account");
+      await next
+        .getByRole("button", { name: "Sign out of this device" })
+        .click();
+      await expect(next.locator(".authScene")).toBeVisible();
+      await expect(other.locator(".authScene")).toBeVisible();
+      await other.close();
+      await next.reload();
+      await expect(next.locator(".authScene")).toBeVisible();
+
+      // This tab was staff and is now somebody without a club record.
+      await quickSignIn(next, name);
+      await next.goto("/app/account");
+      await next
+        .getByRole("button", { name: "Sign out of this device" })
+        .click();
+      await googleAccount(
+        next,
+        "stranger-" + info.project.name + "@example.test",
+      );
+      await expect(
+        next.getByRole("button", { name: "Join championship" }),
+      ).toBeVisible();
+      await next.close();
+      const last = await context.newPage();
+      await last.goto("/app/");
+      await expect(
+        last.getByRole("button", { name: "Continue with Google" }),
+      ).toBeVisible();
+      await last.close();
+      continue;
+    }
+    await next.close();
+  }
+});
 
 test("public legal pages open without an account and link to each other", async ({
   page,
@@ -204,30 +281,100 @@ test("repeated document loads release Firestore streams and Back restores live s
   }
 });
 
-test("unpublished event shows only the format and open places", async ({
+test("empty tournament pages show a mascot and update live without invented dates", async ({
   page,
 }) => {
-  try {
-    await ref.set({ published: true, matches: [] });
-    await page.goto("/app/");
-    await quickSignIn(page, "Player");
-    await expect(page.getByText("Road to the final")).toBeVisible();
-    await expect(page.locator(".liveScore")).toHaveCount(0);
+  heldBoard = (await ref.get()).data();
+  await ref.delete();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/app/");
+  await quickSignIn(page, "Player");
+  const empty = page.locator('[data-slot="empty"].clubDates');
+  for (const path of [
+    "",
+    "bracket",
+    "schedule",
+    "player/entry",
+    "player/tournaments",
+    "tournaments",
+  ]) {
+    if (path) await page.goto("/app/" + path);
+    await expect(empty).toContainText("Check back later");
+    await expect(empty.locator(".ballWave")).toHaveCSS(
+      "animation-name",
+      "none",
+    );
+    await expect(page.locator(".prize,.pendingBout,.liveScore")).toHaveCount(0);
     await fits(page);
-    await page.goto("/app/bracket");
-    await expect(page.locator(".pendingBout")).toHaveCount(15);
-    const date = await page.locator(".pageOverline").boundingBox();
-    expect(
-      (await page.locator(".treeTitle").boundingBox())!.y,
-    ).toBeGreaterThanOrEqual(date!.y + date!.height - 0.5);
-    await expect(page.locator("a.bout")).toHaveCount(0);
-    await fits(page);
-    await page.goto("/app/schedule");
-    await expect(page.getByText(/Dates to be announced/)).toBeVisible();
-    await fits(page);
-  } finally {
-    await ref.set(demoBoard);
   }
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(empty.locator(".ballWave")).toHaveCSS(
+    "animation-name",
+    "eightWave",
+  );
+  await ref.set({ ...demoBoard, phase: "Registration", matches: [] });
+  await expect(empty).toHaveCount(0);
+  await expect(
+    page.getByText("R100 cash entry", { exact: false }).first(),
+  ).toBeVisible();
+  await page.goto("/app/bracket");
+  await expect(page.locator(".pendingBout")).toHaveCount(15);
+  await fits(page);
+});
+
+test("mobile tour keeps each highlight clear of the guide", async ({
+  page,
+}) => {
+  test.setTimeout(90000);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/app/");
+  await quickSignIn(page, "Player");
+  await page.getByRole("button", { name: "Quick tour" }).click();
+  const card = page.locator(".tourCard");
+  const spot = page.locator(".tourSpot");
+  const total = Number(
+    (await card.locator(".gold").innerText()).split(" ").at(-1),
+  );
+  expect(total).toBeGreaterThan(5);
+  for (let step = 1; step <= total; step++) {
+    await expect(card.locator(".gold")).toHaveText(
+      "Step " + step + " of " + total,
+    );
+    if (step === 4) await page.setViewportSize({ width: 375, height: 667 });
+    if (step === total) await page.setViewportSize({ width: 667, height: 375 });
+    const title = await card.locator("h2").innerText();
+    if (step > 1 && !/day before|day-before|will you|confirm/i.test(title)) {
+      await expect(spot).toBeVisible();
+      await expect
+        .poll(
+          async () => {
+            const a = await card.boundingBox(),
+              b = await spot.boundingBox();
+            if (
+              !a ||
+              !b ||
+              b.y + b.height < 0 ||
+              b.y >= page.viewportSize()!.height ||
+              a.y < 0 ||
+              a.y + a.height > page.viewportSize()!.height + 1 ||
+              !(
+                a.y + a.height <= b.y ||
+                b.y + b.height <= a.y ||
+                a.x >= b.x + b.width
+              )
+            )
+              return { a, b };
+            return true;
+          },
+          { message: title },
+        )
+        .toBe(true);
+    }
+    await card
+      .getByRole("button", { name: step === total ? "Finish" : "Next" })
+      .click();
+  }
+  await expect(card).toHaveCount(0);
 });
 
 test("submits a single practice entry online", async ({ page }) => {
@@ -240,9 +387,16 @@ test("submits a single practice entry online", async ({ page }) => {
   await quickSignIn(page, /^player$/i);
   await page.getByRole("checkbox", { name: /Q2/ }).check();
   await page.getByRole("checkbox", { name: /Friday/ }).check();
+  await expect(
+    page.getByRole("button", { name: "Submit practice entry" }),
+  ).toBeDisabled();
+  await page.getByRole("checkbox", { name: /I agree to the Terms/ }).check();
   await page.getByRole("button", { name: "Submit practice entry" }).click();
   await expect(page.getByText("Application received")).toBeVisible();
-  expect((await application.get()).data()?.available).toEqual(["Q2"]);
+  expect((await application.get()).data()).toMatchObject({
+    available: ["Q2"],
+    terms: termsVersion,
+  });
 });
 
 test("public routes and filters", async ({ page }, info) => {
@@ -308,6 +462,29 @@ for (const role of roles)
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   });
 
+test("staff tournaments show the empty mascot then a live projection without organiser actions", async ({
+  page,
+}) => {
+  heldBoard = (await ref.get()).data();
+  await ref.delete();
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto("/app/tournaments");
+  await quickSignIn(page, "Staff");
+  await expect(page.locator(".clubDates")).toContainText("Check back later");
+  await expect(page.getByRole("link", { name: "New tournament" })).toHaveCount(
+    0,
+  );
+  await ref.set({ ...demoBoard, phase: "Registration", matches: [], pot: 100 });
+  const card = page.getByRole("group", { name: "Demo Cup", exact: true });
+  await expect(card).toContainText("Projected prizes");
+  await expect(card.locator("figcaption")).toContainText("R100");
+  await expect(card).toContainText("At full capacity R1,600");
+  await expect(card.getByRole("link", { name: /Edit/ })).toHaveCount(0);
+  await fits(page);
+  await card.getByRole("link", { name: /Open match desk/ }).click();
+  await expect(page).toHaveURL(/staff\/table\?t=/);
+});
+
 // Two more published boards beside the demo one: one in registration soon, one further away.
 const spring = {
   published: true,
@@ -323,6 +500,45 @@ const summer = {
   name: "Summer Cup",
   monday: "2027-06-07",
 };
+
+test("spectators choose a tournament and a missing link never substitutes a different bracket", async ({
+  page,
+}) => {
+  const extra = db.doc("publicCompetitions/" + spring.id);
+  try {
+    await extra.set(spring);
+    await page.setViewportSize({ width: 320, height: 710 });
+    await page.goto("/app/bracket");
+    await expect(
+      page.getByRole("heading", { name: "Choose a tournament" }),
+    ).toBeVisible();
+    await fits(page);
+    await page
+      .locator(".eventChoice")
+      .getByRole("link", { name: /Spring Cup/ })
+      .click();
+    await expect(page).toHaveURL(new RegExp("bracket\\?t=" + spring.id));
+    await expect(page.locator(".eventChoice")).toHaveCount(0);
+    await page.locator(".guestNav").getByText("Schedule").click();
+    await page
+      .locator(".eventChoice")
+      .getByRole("link", { name: /Demo Cup/ })
+      .click();
+    await expect(page.locator(".mp-fixture").first()).toBeVisible();
+    await page.goBack();
+    await expect(page.locator(".eventChoice")).toBeVisible();
+    await page.goto("/app/bracket?t=" + spring.id);
+    await expect(page.locator(".publicEventInfo")).toContainText(spring.name);
+    await expect(
+      page.getByRole("link", { name: "Switch tournament" }),
+    ).toHaveAttribute("href", "/app/bracket");
+    await extra.delete();
+    await expect(page.getByText(/no longer available/)).toBeVisible();
+    await expect(page.locator(".bout")).toHaveCount(0);
+  } finally {
+    await extra.delete();
+  }
+});
 
 test("the player Tournaments page lists tournaments, and the picker switches them", async ({
   page,
@@ -346,9 +562,11 @@ test("the player Tournaments page lists tournaments, and the picker switches the
       const range = weekDates(t.monday).range.split(/[^\p{L}\p{N}]+/u);
       await expect(card).toContainText(new RegExp(range.join(".{1,6}")));
       await expect(card).toContainText("R100 cash");
-      await expect(card).toContainText("Priority:");
+      await expect(card).toContainText("Priority registration");
       await expect(card).toContainText("16 places");
-      await expect(card).toContainText(/Entries (are )?(open|closed)/);
+      await expect(card).toContainText(
+        /Upcoming|Entries (open|closed)|Priority entry|Public entry soon/,
+      );
     }
     await fits(page);
 
@@ -408,6 +626,7 @@ test("two real-time sessions see provisional and approved updates", async ({
     await quickSignIn(page, "Player");
     await tv.goto("http://127.0.0.1:5183/app/tv");
     await quickSignIn(tv, "Player");
+    await tv.locator(".eventChoice a").first().click();
     for (const p of [page, tv])
       await expect(p.locator(".liveScore b").last()).toHaveText("1");
     if (info.project.name === "chromium") {
@@ -557,8 +776,11 @@ test("Install app stays in the footer with one-use prompts and instructions", as
     await expect(
       page.locator("footer").getByRole("button", { name: "Install app" }),
     ).toBeVisible();
-    await button.scrollIntoViewIfNeeded();
-    await expect(button).toBeInViewport();
+    // The page above may still be loading and push the footer down, so scroll again if it moved.
+    await expect(async () => {
+      await button.scrollIntoViewIfNeeded();
+      await expect(button).toBeInViewport({ timeout: 1000 });
+    }).toPass({ timeout: 12000 });
     await fits(page);
   }
   await checkFooter();
@@ -683,6 +905,7 @@ test("offline registration keeps a new player draft without submitting or storin
     await page
       .getByRole("checkbox", { name: /I can check in on Friday/ })
       .check();
+    await page.getByRole("checkbox", { name: /I agree to the Terms/ }).check();
     await name.fill("Unsent player");
     await expect(submit).toBeDisabled();
     await fits(page);
@@ -701,6 +924,202 @@ test("offline registration keeps a new player draft without submitting or storin
     if (original) await entry.set(original);
     await ref.set(demoBoard);
   }
+});
+
+// Enter stays off until the terms box is ticked, and the box starts unticked every time.
+test("entering needs the terms box ticked every time", async ({ page }) => {
+  const entry = db.doc("events/" + demoTournament + "/entries/demo-player");
+  const original = (await entry.get()).data();
+  try {
+    await entry.delete();
+    await ref.set({ ...demoBoard, phase: "Registration", matches: [] });
+    await page.goto("/app/player/register");
+    await quickSignIn(page, "Player");
+    await page.getByLabel("Public player name").fill("Terms player");
+    await page.getByRole("checkbox", { name: /Mon 17:00/ }).check();
+    await page
+      .getByRole("checkbox", { name: /I can check in on Friday/ })
+      .check();
+    const submit = page.getByRole("button", { name: "Submit entry" });
+    const agree = page.getByRole("checkbox", { name: /I agree to the Terms/ });
+    await expect(agree).not.toBeChecked();
+    await expect(submit).toBeDisabled();
+    const terms = page.getByRole("link", { name: "Terms and Rules" });
+    const [copy] = await Promise.all([
+      page.waitForEvent("popup"),
+      terms.click(),
+    ]);
+    await expect(copy.locator("main h1")).toHaveText("Terms of use");
+    await expect(copy.locator("main")).toContainText(
+      "Terms version " + termsVersion,
+    );
+    await expect(copy.locator("main")).toContainText(
+      "The venue keeps your full prepaid entry fee",
+    );
+    await copy.close();
+    await expect(agree).not.toBeChecked();
+    await agree.check();
+    await expect(submit).toBeEnabled();
+    // A reload starts unticked again. Nothing is remembered.
+    await page.reload();
+    await expect(
+      page.getByRole("checkbox", { name: /I agree to the Terms/ }),
+    ).not.toBeChecked();
+  } finally {
+    if (original) await entry.set(original);
+    await ref.set(demoBoard);
+  }
+});
+
+// Mock only the device APIs. The entry and private subscription go through real emulator rules.
+for (const response of ["granted", "denied", "pending"] as const) {
+  test(
+    "entry requests optional notifications on submit: " + response,
+    async ({ page }) => {
+      const uid = "demo-player";
+      const entry = db.doc("events/" + demoTournament + "/entries/" + uid);
+      const tournament = db.doc("tournaments/" + demoTournament);
+      const request = db.doc("requests/" + uid);
+      const device = db.doc(subscriptionPath(uid));
+      const saved = await db.getAll(entry, tournament, request, device, ref);
+      try {
+        await db
+          .batch()
+          .delete(entry)
+          .delete(request)
+          .delete(device)
+          .set(tournament, { id: demoTournament, phase: "Registration" })
+          .set(ref, { ...demoBoard, phase: "Registration", matches: [] })
+          .commit();
+        await page.addInitScript((answer) => {
+          Object.defineProperty(window, "PushManager", {
+            configurable: true,
+            value: class {},
+          });
+          let permission = "default";
+          Object.defineProperty(window, "Notification", {
+            configurable: true,
+            value: {
+              get permission() {
+                return permission;
+              },
+              async requestPermission() {
+                const root = document.documentElement;
+                root.dataset.prompts = String(
+                  Number(root.dataset.prompts ?? 0) + 1,
+                );
+                if (answer === "pending") return new Promise(() => {});
+                permission = answer;
+                return answer;
+              },
+            },
+          });
+          Object.defineProperty(navigator, "serviceWorker", {
+            configurable: true,
+            value: {
+              getRegistration: async () => ({
+                pushManager: {
+                  getSubscription: async () => null,
+                  subscribe: async () => ({
+                    toJSON: () => ({
+                      endpoint: "https://example.test/reminders",
+                      keys: { auth: "test", p256dh: "test" },
+                    }),
+                  }),
+                },
+              }),
+            },
+          });
+        }, response);
+        await page.goto("/app/player/register");
+        await quickSignIn(page, "Player");
+        await page.getByLabel("Public player name").fill("Morgan");
+        for (const name of [
+          /Mon 17:00/,
+          /I can check in on Friday/,
+          /I agree to the Terms/,
+        ])
+          await page.getByRole("checkbox", { name }).check();
+        await expect(page.locator("html")).not.toHaveAttribute(
+          "data-prompts",
+          /.+/,
+        );
+        await page.getByRole("button", { name: "Submit entry" }).click();
+        await expect(page.locator("html")).toHaveAttribute("data-prompts", "1");
+        await expect
+          .poll(async () => (await request.get()).get("action.terms"))
+          .toBe(termsVersion);
+        if (response === "granted") {
+          await expect
+            .poll(
+              async () => (await device.get()).get("endpoints")?.[0].endpoint,
+            )
+            .toBe("https://example.test/reminders");
+        } else {
+          expect((await device.get()).exists).toBe(false);
+        }
+      } finally {
+        const restore = db.batch();
+        for (const doc of saved) {
+          if (doc.exists) restore.set(doc.ref, doc.data()!);
+          else restore.delete(doc.ref);
+        }
+        await restore.commit();
+      }
+    },
+  );
+}
+
+// The reminders banner shows while notification permission is still "default", and a dismissal lasts.
+test("the reminders banner shows for default permission and stays dismissed", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "PushManager", {
+      configurable: true,
+      value: class {},
+    });
+    Object.defineProperty(window, "Notification", {
+      configurable: true,
+      value: {
+        permission: "default",
+        requestPermission: async () => "default",
+      },
+    });
+  });
+  await page.goto("/app/player/entry");
+  await quickSignIn(page, "Player");
+  const banner = page.getByRole("region", { name: "Reminders" });
+  await expect(banner).toContainText("Get match reminders on this phone");
+  await expect(banner.getByRole("button", { name: "Turn on" })).toBeVisible();
+  await fits(page);
+  await banner
+    .getByRole("button", { name: "Dismiss reminders banner" })
+    .click();
+  await expect(banner).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("heading").first()).toBeVisible();
+  await expect(banner).toHaveCount(0);
+});
+
+// A granted permission hides the banner without any dismissal.
+test("the reminders banner is hidden once permission is granted", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "Notification", {
+      configurable: true,
+      value: {
+        permission: "granted",
+        requestPermission: async () => "granted",
+      },
+    });
+  });
+  await page.goto("/app/player/entry");
+  await quickSignIn(page, "Player");
+  await expect(page.getByRole("heading").first()).toBeVisible();
+  await expect(page.getByRole("region", { name: "Reminders" })).toHaveCount(0);
 });
 
 // Builds a Friday staff view for the given revision, with the QF1 fixture on the desk.
@@ -833,32 +1252,194 @@ test("offline tournament controls cannot queue a commit", async ({
   // With no tournament on the board the organiser gets the create form.
   heldBoard = (await ref.get()).data();
   await ref.delete();
+  const fund = db.doc("club/prizeFund");
+  const savedFund = await fund.get();
+  await fund.set({ sequence: 1, balance: 45, lastOperation: "test" });
   await page.goto("/app/organiser/tournament");
   await quickSignIn(page, "Organiser");
-  // Opens the Monday picker and checks only Mondays can be chosen.
-  const picker = page.getByRole("button", { name: /Competition Monday,/ });
+  try {
+    await page.getByRole("button", { name: "Use club week" }).click();
+    const include = page.getByRole("checkbox", {
+      name: /Add R45 to this tournament pot/,
+    });
+    await expect(include).not.toBeChecked();
+    await include.click();
+    await expect(page.locator(".tournamentPreview")).toContainText(
+      "Prize fund carry-over · R45",
+    );
+    await fund.set({ sequence: 2, balance: 0, lastOperation: "test2" });
+    await expect(page.getByText(/The prize fund changed/)).toBeVisible();
+    await page
+      .getByRole("button", { name: "Continue without carry-over" })
+      .click();
+  } finally {
+    if (savedFund.exists) await fund.set(savedFund.data()!);
+    else await fund.delete();
+  }
+  await expect(
+    page.getByText("Create a tournament to open registration."),
+  ).toHaveCount(0);
+  await expect(page.getByText("Pick dates", { exact: true })).toBeVisible();
+  const picker = page.getByRole("button", { name: /First day,/ });
   await picker.click();
   const calendar = page.getByRole("dialog", {
-    name: "Choose a competition Monday",
+    name: "Choose first day",
   });
   await expect(calendar).toBeVisible();
   await expect(calendar.locator("input,select")).toHaveCount(0);
-  await expect(
-    calendar.locator("button[data-day]:disabled").first(),
-  ).toBeVisible();
   const initial = await picker.getAttribute("aria-label");
   await calendar.locator(".rdp-button_next").click();
   const available = calendar.locator("button[data-day]:enabled");
-  for (const day of await available.evaluateAll((nodes) =>
-    nodes.map((el) => el.getAttribute("data-day")),
-  ))
-    expect(new Date(day + "T00:00:00Z").getUTCDay()).toBe(1);
-  await available.last().click();
+  const choices = await available.evaluateAll((nodes) =>
+    nodes.map((el) => el.getAttribute("data-day")!),
+  );
+  expect(
+    new Set(choices.map((day) => new Date(day + "T00:00:00Z").getUTCDay()))
+      .size,
+  ).toBe(7);
+  const saturday = choices.find(
+    (day) => new Date(day + "T00:00:00Z").getUTCDay() === 6,
+  )!;
+  await calendar.locator('button[data-day="' + saturday + '"]').click();
   await expect(picker).not.toHaveAttribute("aria-label", initial!);
   await expect(calendar).toBeHidden();
   await expect(page.locator("select,input[type=date]")).toHaveCount(0);
   await page.getByLabel("Tournament name").fill("Offline Cup");
   const start = page.getByRole("button", { name: "Create tournament" });
+  await expect(start).toBeEnabled();
+  await expect(page.getByText("Qualifier days · 4 of 8")).toBeVisible();
+  const month = page.locator(".playCalendar");
+  const day = (i: number) =>
+    month.locator(
+      'button[data-day="' +
+        new Date(Date.parse(saturday) + i * 86400000)
+          .toISOString()
+          .slice(0, 10) +
+        '"]',
+    );
+  const dialog = page.getByRole("dialog");
+  const saveDay = dialog.getByRole("button", { name: "Save day" });
+  await day(1).click();
+  await dialog.getByLabel("Qualifiers tables", { exact: true }).fill("3");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await day(1).click();
+  await expect(
+    dialog.getByLabel("Qualifiers tables", { exact: true }),
+  ).toHaveValue("1");
+  await dialog
+    .getByLabel("Qualifiers minutes per match", { exact: true })
+    .fill("60");
+  await saveDay.click();
+  await day(0).click();
+  await expect(
+    dialog.getByLabel("Qualifiers minutes per match", { exact: true }),
+  ).toHaveValue("90");
+  await page.keyboard.press("Escape");
+  await day(1).click();
+  await expect(
+    dialog.getByLabel("Qualifiers minutes per match", { exact: true }),
+  ).toHaveValue("60");
+  await page.keyboard.press("Escape");
+  await day(4).click();
+  await dialog.getByRole("button", { name: "Final", exact: true }).click();
+  await expect(
+    dialog.getByLabel("Final tables", { exact: true }),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Final day," }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Choose final day" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  for (let i = 4; i < 8; i++) {
+    await day(i).click();
+    await dialog.getByRole("button", { name: "Add qualifiers" }).click();
+    await dialog.getByRole("button", { name: "Add day" }).click();
+  }
+  await expect(page.getByText("Qualifier days · 8 of 8")).toBeVisible();
+  await expect(day(9)).toBeDisabled();
+  for (const label of [
+    "Priority opens",
+    "Priority closes",
+    "Registration opens",
+    "Registration closes",
+  ]) {
+    const field = page.getByRole("button", {
+      name: new RegExp("^" + label + ","),
+    });
+    await field.click();
+    const popup = page.getByRole("dialog", {
+      name: "Choose " + label.toLowerCase(),
+    });
+    await expect(popup).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
+  await page.getByRole("button", { name: "More options" }).click();
+  for (let i = 7; i >= 1; i--) {
+    await day(i).click();
+    await dialog.getByRole("button", { name: "Remove this day" }).click();
+  }
+  const warning = page.getByText(
+    /The qualifiers need 8 matches but the days only have room for 2/,
+  );
+  await expect(warning).toBeVisible();
+  expect((await warning.boundingBox())!.width).toBeGreaterThan(150);
+  await expect(start).toBeDisabled();
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const editor = page.locator(".tournamentEditor");
+  const fields = page.locator(".tournamentFields");
+  const preview = page.locator(".tournamentPreview");
+  await expect
+    .poll(
+      async () =>
+        (await editor.boundingBox())!.width /
+        (await page.locator(".operationsGrid").boundingBox())!.width,
+    )
+    .toBeGreaterThan(0.95);
+  expect((await preview.boundingBox())!.x).toBeGreaterThan(
+    (await fields.boundingBox())!.x + 400,
+  );
+  expect((await warning.boundingBox())!.height).toBeLessThan(100);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await day(0).click();
+  const timeStart = page.getByRole("slider", { name: "Qualifiers start time" });
+  const timeEnd = page.getByRole("slider", { name: "Qualifiers finish time" });
+  await expect(timeStart).toHaveAttribute("aria-valuetext", "17:00");
+  await page.getByRole("button", { name: "Qualifiers start, 17:00" }).click();
+  const clock = page.locator(".clockDialog");
+  await expect(clock).toBeVisible();
+  await clock
+    .getByRole("group", { name: "Hour", exact: true })
+    .getByRole("button", { name: "17", exact: true })
+    .click();
+  await clock
+    .getByRole("group", { name: "Minute", exact: true })
+    .getByRole("button", { name: "00", exact: true })
+    .click();
+  await expect(clock).toBeHidden();
+  await timeStart.press("ArrowLeft");
+  await expect(
+    page.getByRole("button", { name: "Qualifiers start, 16:59" }),
+  ).toBeVisible();
+  await expect(timeEnd).toHaveAttribute("aria-valuetext", "20:00");
+  await timeEnd.press("ArrowRight");
+  await expect(
+    page.getByRole("button", { name: "Qualifiers finish, 20:01" }),
+  ).toBeVisible();
+  await page.getByLabel("Qualifiers tables", { exact: true }).fill("4");
+  await expect(
+    page.getByRole("slider", { name: "Adjust Qualifiers tables" }),
+  ).toHaveAttribute("aria-valuenow", "4");
+  await saveDay.click();
+  await expect(start).toBeEnabled();
+  await page
+    .getByRole("slider", { name: "Adjust Places (4 to 64)" })
+    .press("Home");
+  await expect(
+    page.getByLabel("Places (4 to 64)", { exact: true }),
+  ).toHaveValue("4");
+  await page.getByRole("button", { name: "Quarter-final line-up" }).click();
+  await expect(page.getByText(/Bye into the semi-finals/)).toHaveCount(4);
   await expect(start).toBeEnabled();
   const created = db.collection("tournaments");
   const before = (await created.get()).size;
@@ -917,7 +1498,7 @@ test("organiser shares an optional member-only WhatsApp invite and removes it", 
     const fab = supporter.getByRole("button", { name: "WhatsApp group" });
     await expect(fab).toBeVisible();
     await expect(fab).toHaveCSS("padding-top", "10px");
-    await expect(fab).toHaveCSS("background-color", "rgb(231, 190, 85)");
+    await expect(fab).toHaveCSS("background-color", "rgb(239, 198, 111)");
     const desktop = await fab.boundingBox();
     const area = await supporter.locator(".pageScroll").boundingBox();
     expect(area!.x + area!.width - desktop!.x - desktop!.width).toBeCloseTo(5);
@@ -938,6 +1519,7 @@ test("organiser shares an optional member-only WhatsApp invite and removes it", 
     await expect(fab).toHaveText("");
     await expect(fab).toHaveCSS("border-radius", "50%");
     await supporter.goto("http://127.0.0.1:5183/app/tv");
+    await supporter.locator(".eventChoice a").first().click();
     await expect(supporter.locator(".cinema .screenTree")).toBeVisible();
     await expect(fab).toHaveCount(0);
     await supporter.goto("http://127.0.0.1:5183/app/player");
@@ -1468,6 +2050,10 @@ test("TV shows all 15 matches in four connected rounds without vertical clipping
 }) => {
   await page.goto("/app/tv");
   await quickSignIn(page, "Player");
+  await expect(
+    page.getByRole("heading", { name: "Choose a tournament" }),
+  ).toBeVisible();
+  await page.locator(".eventChoice a").first().click();
   await expect(page.locator(".screenTree .bout")).toHaveCount(15);
   await expect(page.locator(".screenTree .branch")).toHaveCount(7);
   for (const [width, height] of [
@@ -1525,14 +2111,14 @@ test("prize projections follow the current pot and distinguish a full field exam
     await expect(panel.locator("b")).toHaveText(["R0", "R0"]);
     await summary.update({ pot: 1400 });
     await expect(panel.locator("figcaption")).toContainText("R1,400");
-    await expect(panel.locator("b")).toHaveText(["R980", "R420"]);
+    await expect(panel.locator("b")).toHaveText(["R1,000", "R400"]);
     await summary.update({ pot: 1300 });
-    await expect(panel.locator("b")).toHaveText(["R910", "R390"]);
+    await expect(panel.locator("b")).toHaveText(["R900", "R400"]);
     await summary.update({ monday: "2027-02-22" });
     await expect(panel.locator("figure")).toHaveCount(0);
-    await ref.set({ published: true, matches: [] });
+    await ref.set({ ...demoBoard, phase: "Setup", matches: [] });
     await expect(panel.getByRole("heading")).toHaveText("Potential prizes");
-    await expect(panel.locator("b")).toHaveText(["R1,120", "R480"]);
+    await expect(panel.locator("b")).toHaveText(["R1,100", "R500"]);
     await expect(panel.locator("figcaption")).toContainText("R1,600");
   } finally {
     await ref.set(event.data()!);
@@ -1560,6 +2146,12 @@ test("the alerts page lists messages, and tapping one marks it read and opens it
     // The bell counts the unread message, and opens the page.
     await page.getByRole("link", { name: "Alerts, 1 unread" }).click();
     await expect(page.locator("main h1")).toHaveText("Alerts");
+    const panelBoxes = await page
+      .locator(".settingsStack .settingsSection")
+      .evaluateAll((cards) =>
+        cards.map((c) => c.getBoundingClientRect().toJSON()),
+      );
+    expect(panelBoxes[1].top - panelBoxes[0].bottom).toBeGreaterThanOrEqual(16);
     const row = page.getByRole("button", { name: /Will you be there\?/ });
     await expect(row).toHaveAttribute("data-unread", "true");
     await expect(row).toHaveCSS("font-weight", "800");
@@ -1614,6 +2206,7 @@ test("public tournament shows sponsor prizes and links to the live series standi
       standings: [{ name: "Series Leader", wins: 4, frames: 8, lost: 2 }],
     });
     await page.goto("/app/bracket");
+    await page.getByRole("button", { name: "More info" }).click();
     await expect(
       page.getByRole("heading", { name: "Before you enter" }),
     ).toBeVisible();
@@ -1653,6 +2246,7 @@ test("public tournament shows sponsor prizes and links to the live series standi
     await page.goto("/app/account");
     await quickSignIn(page, "Player");
     await page.goto("/app/player/entry");
+    await page.getByRole("button", { name: "More info" }).click();
     await expect(
       page.getByRole("heading", { name: "Before you enter" }),
     ).toBeVisible();
@@ -1662,6 +2256,8 @@ test("public tournament shows sponsor prizes and links to the live series standi
     await expect(
       page.getByRole("img", { name: "Waterfall Shop logo" }),
     ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "More info" })).toBeFocused();
     await expect(
       page.getByRole("button", { name: "Submit entry" }),
     ).toBeVisible();
@@ -1671,5 +2267,133 @@ test("public tournament shows sponsor prizes and links to the live series standi
     await series.delete();
     if (originalEntry.exists) await entry.set(originalEntry.data()!);
     else await entry.delete();
+  }
+});
+
+// Capture repeatable review screens with two independent pots and a reduced-motion guide.
+test("club presentation keeps pots, artwork and tournament choices separate", async ({
+  page,
+  browser,
+}, info) => {
+  test.setTimeout(110000);
+  const saved = await ref.get();
+  const extra = db.doc("publicCompetitions/" + spring.id);
+  const { defaultFormat } = await import("../src/domain/format");
+  const folder = process.env.CLUB_SHOTS;
+  async function capture(p: Page, label: string) {
+    await fits(p);
+    await p.evaluate(() => document.fonts.ready);
+    if (folder && info.project.name === "chromium")
+      await p.screenshot({
+        path: folder + "/" + label + ".png",
+        animations: "disabled",
+      });
+  }
+  try {
+    await ref.set({
+      ...demoBoard,
+      name: "Waterfall Open",
+      phase: "Registration",
+      matches: [],
+      pot: 1200,
+    });
+    await extra.set({
+      ...spring,
+      name: "Midnight Masters",
+      format: { ...defaultFormat(spring.monday), fee: 150 },
+      pot: 0,
+    });
+    await page.goto("/app/tournaments");
+    await quickSignIn(page, "Player");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const first = page.getByRole("group", {
+      name: "Waterfall Open",
+      exact: true,
+    });
+    const second = page.getByRole("group", {
+      name: "Midnight Masters",
+      exact: true,
+    });
+    await expect(first.locator("figcaption")).toContainText("R1,200");
+    await expect(first.locator(".prizeData b")).toHaveText(["R800", "R400"]);
+    await expect(second.locator("figcaption")).toContainText("R0");
+    await expect(second).toContainText("R2,400");
+    await expect(first.locator(".eventArt")).toHaveJSProperty(
+      "naturalWidth",
+      1440,
+    );
+    for (const width of info.project.name === "chromium"
+      ? [320, 390, 768, 1440]
+      : [390]) {
+      await page.setViewportSize({ width, height: width > 800 ? 960 : 844 });
+      await capture(page, "events-" + width);
+      const trigger = first.getByRole("button", { name: "More info" });
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+      const dialog = page.getByRole("dialog", { name: "Before you enter" });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.locator(".stageBall").first()).toHaveCSS(
+        "animation-name",
+        "none",
+      );
+      expect(
+        await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      ).toBe(true);
+      await capture(page, "guide-" + width);
+      await page.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+    }
+    await first.getByRole("link", { name: "Bracket" }).click();
+    await expect(page).toHaveURL(new RegExp("bracket\\?t=" + demoTournament));
+    await page
+      .locator(".navRail")
+      .getByText("Schedule", { exact: true })
+      .click();
+    await expect(page.locator(".eventChoice")).toBeVisible();
+    await capture(page, "choice");
+    await page
+      .locator(".eventChoice")
+      .getByRole("link", { name: /Midnight Masters/ })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Playing schedule" }),
+    ).toBeVisible();
+    await capture(page, "schedule");
+    await ref.set({ ...demoBoard, name: "Waterfall Open", pot: 1200 });
+    await page.goto("/app/bracket?t=" + demoTournament);
+    await expect(page.locator(".bout").first()).toBeVisible();
+    await capture(page, "bracket");
+    if (info.project.name === "chromium") {
+      await page.goto("/app/");
+      await expect(page.locator(".cover")).toBeVisible();
+      await capture(page, "overview");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await capture(page, "overview-phone");
+      for (const [path, role] of [
+        ["staff/table", "Staff"],
+        ["organiser/tournament?create=true", "Organiser"],
+      ]) {
+        const tab = await browser.newPage({
+          viewport: { width: 1280, height: 940 },
+        });
+        try {
+          await tab.goto("http://127.0.0.1:5183/app/" + path);
+          await quickSignIn(tab, role);
+          await expect(tab.locator(".workspace").first()).toBeVisible();
+          if (role === "Organiser")
+            await tab
+              .getByLabel("Tournament name")
+              .fill("Crinkly Winter Invitational");
+          await capture(tab, role);
+          await tab.setViewportSize({ width: 390, height: 844 });
+          await capture(tab, role + "-phone");
+        } finally {
+          await tab.close();
+        }
+      }
+    }
+  } finally {
+    await extra.delete();
+    await ref.set(saved.data()!);
   }
 });

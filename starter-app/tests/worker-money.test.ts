@@ -30,6 +30,7 @@ import {
 } from "../src/processor/organiser";
 import { race } from "../src/domain/format";
 import { type Action } from "../src/domain/desk";
+import { termsVersion } from "../src/domain/terms";
 
 it("publishes assigned cash, automatic ratings and private final awards with a non-member worker", async () => {
   expect(process.env.FIRESTORE_EMULATOR_HOST).toBe("127.0.0.1:18588");
@@ -159,6 +160,7 @@ it("publishes assigned cash, automatic ratings and private final awards with a n
           name: "Person " + String.fromCharCode(i + 65),
           slots: [Math.floor(i / 2)],
           knockouts: true,
+          terms: termsVersion,
         },
         uid,
       ),
@@ -268,8 +270,8 @@ it("publishes assigned cash, automatic ratings and private final awards with a n
       const report = (await read(user(uid), statement(uid)))![state.id];
       expect(report.award).toEqual(
         side === "a"
-          ? { amount: 1120, place: "Champion" }
-          : { amount: 480, place: "Runner-up" },
+          ? { amount: 1100, place: "Champion" }
+          : { amount: 500, place: "Runner-up" },
       );
       expect(report.fee.amount).toBe(100);
     }

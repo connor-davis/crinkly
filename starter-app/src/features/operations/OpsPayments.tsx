@@ -2,7 +2,8 @@
 
 import { PrizeTable } from "../tournament/Sponsors";
 import { sponsorship } from "../../domain/sponsors";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
+import { publicBoard } from "../../app/sessionContext";
 import { Banknote } from "lucide-react";
 import { Disclosure } from "../../components/Disclosure";
 import { Choice } from "../../components/Choice";
@@ -12,6 +13,7 @@ import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { timed } from "../../app/firebase";
 import { arrivalWindow, calendar } from "../../domain/calendar";
+import { roundSize } from "../../domain/format";
 import {
   canRecordAdvance,
   eventPrizes,
@@ -149,6 +151,91 @@ function total(d: Props["d"], state: string) {
   return rows.length + " · R" + rows.reduce((sum, r) => sum + r.amount, 0);
 }
 
+export function CancelTournament({ d, send }: Props) {
+  const { name } = useContext(publicBoard);
+  const [fees, setFees] = useState("venue");
+  if (
+    !["Registration", "Draw review", "Confirmation", "Playing"].includes(
+      d.phase,
+    )
+  )
+    return null;
+
+  // Once a match has started, only the players still in are refunded.
+  const started =
+    !!d.clock ||
+    !d.fixtures.every(
+      (m, i) =>
+        (m.status === "Scheduled" && !m.x && !m.y) ||
+        (m.outcome === "Bye" && i < roundSize(formatOf(d), 0)),
+    );
+  // The choice about fees matters only once somebody is out.
+  const someoneOut = d.fixtures.some(
+    (m) => m.status === "Approved" && m.outcome !== "Bye",
+  );
+  if (started)
+    return (
+      <Disclosure title="Stop tournament for good">
+        <p className="wrap-anywhere">
+          Only use this if <strong>{name ?? "this tournament"}</strong> can
+          never be finished. To play on another day, use Move this match.
+        </p>
+        <p>
+          Players still in get a full refund. There is no winner and there are
+          no prizes. This cannot be undone.
+        </p>
+        {someoneOut && (
+          <div className="grid gap-2">
+            <p>Where do the fees of players already knocked out go?</p>
+            <Choice
+              label="Fees of knocked-out players"
+              value={fees}
+              onChange={setFees}
+              options={[
+                { value: "venue", label: "The venue keeps them" },
+                { value: "fund", label: "Into the next prize pot" },
+              ]}
+            />
+            <p>
+              {fees === "fund"
+                ? "They go to the prize fund, less the venue cut. You can add the fund to the pot of a later tournament."
+                : "The venue keeps the whole fee."}{" "}
+              Players who entered under older terms get a refund instead. If a
+              player was already ruled out as a no-show, the venue keeps their
+              fee.
+            </p>
+          </div>
+        )}
+        <Explanation
+          label="Why is it stopping?"
+          act="Stop and refund"
+          submit={(reason) =>
+            send({
+              kind: "cancel",
+              reason,
+              ...(someoneOut && fees === "fund" ? { fees: "fund" } : {}),
+            })
+          }
+        />
+      </Disclosure>
+    );
+
+  return (
+    <Disclosure title="Cancel tournament">
+      <p className="wrap-anywhere">
+        Cancelling <strong>{name ?? "this tournament"}</strong> closes entries
+        and stops all matches. Return any fees due by hand and record them in
+        Cash and refunds. This cannot be undone.
+      </p>
+      <Explanation
+        label="Cancellation reason"
+        act="Confirm cancellation"
+        submit={(reason) => send({ kind: "cancel", reason })}
+      />
+    </Disclosure>
+  );
+}
+
 // The organiser's money screen: cash totals, advance payments, cancellation, receipts and refunds.
 export function Ledger({ d, send }: Props) {
   const format = formatOf(d);
@@ -158,6 +245,8 @@ export function Ledger({ d, send }: Props) {
     format.split,
     final,
     d.series ? [] : format.sponsors,
+    format.fee,
+    d.series ? 0 : format.carryIn,
   );
   const requested = (d.ledger ?? []).filter(
     (r) => r.state === "Refund requested",
@@ -165,12 +254,6 @@ export function Ledger({ d, send }: Props) {
   const due = (d.ledger ?? []).filter((r) => r.state === "Refund due");
   const abandoned = final?.outcome === "Vacancy";
   const walkover = final?.outcome === "Walkover";
-  const cancellable =
-    ["Registration", "Draw review", "Confirmation", "Playing"].includes(
-      d.phase,
-    ) &&
-    d.current === 0 &&
-    d.fixtures.every((m) => m.status === "Scheduled" && !m.hold);
 
   return (
     <>
@@ -184,6 +267,7 @@ export function Ledger({ d, send }: Props) {
             items={[
               [d.paid.length + " paid", "R" + format.fee + " per player"],
               ["Kept by the bar", "R" + (d.bar ?? 0)],
+              ["Added from prize fund", "R" + (format.carryIn ?? 0)],
               ["Sponsor cash", "R" + sponsorship(format.sponsors).cash],
               [
                 "Entry pot multiplier",
@@ -192,6 +276,10 @@ export function Ledger({ d, send }: Props) {
               ...(abandoned
                 ? [["Prizes", "None awarded"] as [string, string]]
                 : [
+                    ["Prize fund carry-over", "R" + split.carry] as [
+                      string,
+                      string,
+                    ],
                     ["Champion", "R" + split.champion] as [string, string],
                     ["Runner-up", walkover ? "None" : "R" + split.runnerUp] as [
                       string,
@@ -219,6 +307,14 @@ export function Ledger({ d, send }: Props) {
               ["Refunds requested", total(d, "Refund requested")],
               ["Refunds due", total(d, "Refund due")],
               ["Refunded", total(d, "Refunded")],
+              ...(d.fundFees
+                ? [
+                    ["Fees moved to the prize fund", "R" + d.fundFees] as [
+                      string,
+                      string,
+                    ],
+                  ]
+                : []),
             ]}
           />
           <PrizeTable
@@ -286,19 +382,7 @@ export function Ledger({ d, send }: Props) {
         {["Confirmation", "Playing"].includes(d.phase) && (
           <AdvanceCash d={d} send={send} />
         )}
-        {cancellable && (
-          <Panel title="Cancellation">
-            <p>
-              Cancellation closes the event and marks all received fees for
-              manual return. This cannot be undone.
-            </p>
-            <Explanation
-              label="Cancellation reason"
-              act="Cancel before play"
-              submit={(reason) => send({ kind: "cancel", reason })}
-            />
-          </Panel>
-        )}
+        <CancelTournament d={d} send={send} />
       </div>
       <Panel title="Receipts">
         {d.ledger?.length ? (

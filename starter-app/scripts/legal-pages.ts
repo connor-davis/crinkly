@@ -1,4 +1,5 @@
 // Builds the public privacy and terms pages as plain HTML files.
+import { termsVersion } from "../src/domain/terms.ts";
 import {
   legalCopy,
   overview,
@@ -35,8 +36,11 @@ export function legalPages(
     const other = policy
       ? '<a href="/terms-of-use">Terms of use</a>'
       : '<a href="/privacy">Privacy notice</a>';
-    const date =
-      live && notice ? "Effective " + safe(notice.effective) : "Test edition";
+    const date = !policy
+      ? "Terms version " + termsVersion
+      : live && notice
+        ? "Effective " + safe(notice.effective)
+        : "Test edition";
     const sections = policy ? privacy : terms;
 
     // Builds the organiser contact block, only for the privacy page with a notice.

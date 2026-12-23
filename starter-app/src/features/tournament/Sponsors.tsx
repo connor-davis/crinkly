@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
+import { Slider } from "../../components/ui/slider";
 import { Choice } from "../../components/Choice";
 import { Disclosure } from "../../components/Disclosure";
 import {
@@ -120,6 +121,14 @@ export function SponsorsEditor({
                 onChange={(e) => patch(i, { cash: Number(e.target.value) })}
               />
             </Label>
+            <Slider
+              labels={["Sponsor " + (i + 1) + " cash contribution"]}
+              min={0}
+              max={100000}
+              value={[s.cash]}
+              format={(n) => "R" + n}
+              onValueChange={([cash]) => patch(i, { cash })}
+            />
             <Label>
               Multiply the entry pot
               <Choice
@@ -164,6 +173,15 @@ export function SponsorsEditor({
                       }
                     />
                   </Label>
+                  <Slider
+                    labels={[
+                      "Sponsor " + (i + 1) + " item " + (j + 1) + " quantity",
+                    ]}
+                    min={1}
+                    max={99}
+                    value={[item.count]}
+                    onValueChange={([count]) => change({ count })}
+                  />
                   <Label>
                     Value in rand (optional)
                     <Input
@@ -303,17 +321,27 @@ export function PrizeTable({
   final?: Match;
   series?: string;
 }) {
-  const pool = prizePool(pot, format.sponsors);
+  const pool = prizePool(pot, format.sponsors, format.carryIn);
   if (!Number.isSafeInteger(pool) || pool < 0)
     return <p role="alert">Use whole rand amounts for sponsor cash.</p>;
-  const p = eventPrizes(pot, format.split, final, format.sponsors);
+  const p = eventPrizes(
+    pot,
+    format.split,
+    final,
+    format.sponsors,
+    format.fee,
+    format.carryIn,
+  );
   const { cash, multiplier } = sponsorship(format.sponsors);
+  const places = individual
+    ? seriesPrizeTable(pool, format.split, format.fee)
+    : [];
   const amounts = individual
-    ? Array.from(
-        { length: 5 },
-        (_, i) => seriesPrizeTable(pool, format.split)[i] ?? 0,
-      )
+    ? Array.from({ length: 5 }, (_, i) => places[i] ?? 0)
     : [p.champion, p.runnerUp, p.semi, p.semi, p.quarter];
+  const carry = individual
+    ? pool - amounts.reduce((a, b) => a + b, 0)
+    : p.carry;
   return (
     <section>
       <h2>{title}</h2>
@@ -324,8 +352,16 @@ export function PrizeTable({
       </p>
       <p>
         Entry pot R{pot} × {multiplier} + sponsor cash R{cash}
+        {format.carryIn ? " + prize fund R" + format.carryIn : ""}
         {multiplier > 1 ? " · The multiplier applies before sponsor cash." : ""}
       </p>
+      {!series && (
+        <p>
+          Prizes use whole{" "}
+          {format.fee ? "R" + format.fee + " entry fees" : "rand"}. Prize fund
+          carry-over · R{carry}
+        </p>
+      )}
       <Table>
         <caption>
           {series

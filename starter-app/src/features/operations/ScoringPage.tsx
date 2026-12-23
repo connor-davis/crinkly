@@ -132,6 +132,7 @@ function ScoreSheet({ match }: { match: Match }) {
 
 // The scoring screen. Each match gets a draft score sheet; nothing is saved from here.
 export function Scoring({ matches }: { matches: Match[] }) {
+  const { format } = useContext(publicBoard);
   return (
     <div className="ws-split">
       <MatchTool title="Match sheet" matches={matches}>
@@ -140,9 +141,9 @@ export function Scoring({ matches }: { matches: Match[] }) {
       <Panel title="Frame rules">
         <Facts
           items={[
-            ["Qualifier", "First to two"],
-            ["Quarter-final, semi-final", "First to three"],
-            ["Final", "First to four"],
+            ...format.rounds.map(
+              (r) => [r.name, "First to " + r.race] as [string, string],
+            ),
             ["Normal frame", "Record winner and 0–7 balls remaining"],
             ["Abnormal frame", "Record winner and reason. Leave margin blank."],
           ]}

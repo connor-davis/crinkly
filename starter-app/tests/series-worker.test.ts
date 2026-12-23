@@ -31,8 +31,13 @@ import { race } from "../src/domain/format";
 import { blank, type State } from "../src/domain/competition";
 import { clubActions, type Action } from "../src/domain/desk";
 import { night, decide } from "./helpers/matchNight";
+import { stripHeaders } from "../src/domain/banner";
 import type { Sponsor } from "../src/domain/sponsors";
 
+const poster = stripHeaders(
+  "data:image/jpeg;base64," +
+    readFileSync("tests/banner.jpg").toString("base64"),
+);
 const offer: Sponsor = {
   name: "Waterfall Shop",
   cash: 200,
@@ -300,7 +305,14 @@ it("publishes sponsor promises and two rolled-over weeks, refuses early settleme
         (n: number, p: { amount: number }) => n + p.amount,
         0,
       ),
-    ).toBe(1840);
+    ).toBe(1800);
+    expect(table.carry).toBe(40);
+    expect((await read("club/prizeFund"))?.balance).toBe(40);
+    await assertSucceeds(getDocFromServer(doc(owner, "club/prizeFund")));
+    await assertFails(getDocFromServer(doc(user("p0"), "club/prizeFund")));
+    await assertFails(
+      updateDoc(doc(owner, "club/prizeFund"), { balance: 900 }),
+    );
     expect(table).not.toHaveProperty("players");
     expect(table).not.toHaveProperty("settlements");
     const privateSeries = (await read("series/" + sid))!;
@@ -382,6 +394,47 @@ it("publishes sponsor promises and two rolled-over weeks, refuses early settleme
     await runTransaction(machine, (tx) =>
       verifySeries(tx, machine, sid, settled.id, receipt.seriesHash),
     );
+    const nextKey = randomUUID();
+    const useFund: Action = {
+      kind: "create",
+      name: "Next event",
+      monday,
+      allowOverlap: true,
+      fundSequence: 1,
+      format: { ...one.format, carryIn: 40 },
+    };
+    expect(
+      (await send(blank(), useFund, nextKey)).result.error,
+    ).toBeUndefined();
+    expect((await read("club/prizeFund"))?.balance).toBe(0);
+    expect((await send(blank(), useFund)).result.error).toMatch(
+      /fund has changed/,
+    );
+    const nextEvent = (await read(
+      "tournaments/" + tournamentId(monday, nextKey),
+    )) as State;
+    expect(nextEvent.format.carryIn).toBe(40);
+    expect(
+      (await send(nextEvent, { kind: "cancel", reason: "Venue cannot open" }))
+        .result.error,
+    ).toBeUndefined();
+    expect((await read("club/prizeFund"))?.balance).toBe(40);
+    expect((await send(blank(), useFund)).result.error).toMatch(
+      /fund has changed/,
+    );
+    await checkPublication(machine);
+
+    // The largest request the app can send: a new series, the carried fund and a poster together.
+    const { result } = await send(blank(), {
+      ...useFund,
+      name: "Spring opener",
+      newSeries: { name: "Spring Cup", split: [70, 30] },
+      fundSequence: (await read("club/prizeFund"))!.sequence,
+      banner: poster,
+    });
+    expect(result.error).toBeUndefined();
+    expect((await read("club/prizeFund"))?.balance).toBe(0);
+    await checkPublication(machine);
   } finally {
     await env.cleanup();
   }

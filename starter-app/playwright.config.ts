@@ -6,6 +6,8 @@ export default defineConfig({
   expect: { timeout: 12000 },
   webServer: {
     command: "npm run dev -- --mode e2e --port 5183",
+    // Only the mocked browser push service consumes this test key.
+    env: { VITE_PUSH_PUBLIC_KEY: "dGVzdA" },
     url: "http://127.0.0.1:5183",
     reuseExistingServer: false,
   },

@@ -67,15 +67,28 @@ const event = (
 });
 
 describe("sponsors", () => {
+  it("keeps one fee throughout the series and protects carry-over from multipliers", () => {
+    const one = event("one", [match()]);
+    const two = event("two", [match()]);
+    two.format.fee = 150;
+    expect(() => refreshSeries(series(), [one, two])).toThrow(
+      /first week's entry fee/,
+    );
+    expect(prizePool(1000, [offer], 40)).toBe(2240);
+    expect(eventPrizes(1000, [70, 30], undefined, [offer], 100, 40).carry).toBe(
+      40,
+    );
+  });
   it("multiplies the retained fees before adding sponsor cash and splits the full pool", () => {
     expect(
       prizePool(1000, [offer, { ...offer, multiplier: 1, cash: 100 }]),
     ).toBe(2300);
     expect(eventPrizes(1000, [70, 30], undefined, [offer])).toEqual({
-      champion: 1540,
-      runnerUp: 660,
+      champion: 1500,
+      runnerUp: 700,
       semi: 0,
       quarter: 0,
+      carry: 0,
     });
   });
   it("allows one multiplier, refuses two and checks the format and action", () => {
@@ -212,12 +225,12 @@ describe("series", () => {
       /already settled/,
     );
   });
-  it("shares tied places equally with R10 rounding and the remainder to first", () => {
+  it("shares tied places equally in entry fee units", () => {
     const events = [
       event("one", [match({ x: 2, y: 0 })]),
       event("two", [match({ x: 0, y: 2 })]),
     ];
-    expect(seriesPrizeTable(1000, [40, 30, 15, 10, 5])).toEqual([
+    expect(seriesPrizeTable(1000, [40, 30, 15, 10, 5], 50)).toEqual([
       400, 300, 150, 100, 50,
     ]);
     const next = settleSeries(series(), events);
@@ -234,17 +247,18 @@ describe("series", () => {
     expect(seriesBoard(next)).not.toHaveProperty("players");
     expect(seriesBoard(next)).not.toHaveProperty("settlements");
   });
-  it("rounds shared prizes to R10 and conserves an odd pool at equal first", () => {
+  it("keeps tied firsts equal and carries over the unpayable balance", () => {
     const events = [
       { ...event("one", [match()]), pot: 101 },
       { ...event("two", [match({ x: 1, y: 2 })]), pot: 108 },
     ];
     const settled = settleSeries(series(), events);
     expect(settled.places?.map((p) => [p.place, p.amount])).toEqual([
-      [1, 105],
-      [1, 104],
+      [1, 100],
+      [1, 100],
     ]);
-    expect(settled.settlements?.reduce((n, p) => n + p.amount, 0)).toBe(209);
+    expect(settled.settlements?.reduce((n, p) => n + p.amount, 0)).toBe(200);
+    expect(settled.carry).toBe(9);
   });
   it("does not issue a weekly award in a series", () => {
     const s = event("one", [match({ id: "Final" })]);

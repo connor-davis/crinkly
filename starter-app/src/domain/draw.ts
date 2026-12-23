@@ -14,7 +14,6 @@ export const registration = z.strictObject({
   knockouts: z.literal(true),
   available: z
     .array(slot)
-    .min(1)
     .max(64)
     .refine((a) => new Set(a).size === a.length),
   preferred: slot.optional(),
@@ -45,6 +44,7 @@ export function allocate(
   prior: ReadonlySet<string>,
   ratings: ReadonlyMap<string, number>,
   history: History,
+  places = event.format.places,
 ) {
   // Keep track of the entry ids and player names we have already seen.
   const seen = new Set<string>(),
@@ -55,6 +55,8 @@ export function allocate(
   const ordered = entries
     .map((raw) => {
       const e = registration.parse(raw);
+      if (!e.available.length && realMatches(event.format, places) > 0)
+        throw Error("Choose every time you can play.");
       if (seen.has(e.id) || players.has(e.player))
         throw Error("Duplicate entrant");
       if (e.preferred !== undefined && !e.available.includes(e.preferred))
@@ -75,14 +77,17 @@ export function allocate(
 
   // The byes go to the first players in draw order. The rest need a seat in a real match.
   const { format } = event;
-  const byes = ordered.slice(0, byesFor(format, format.places));
+  const byes = ordered.slice(0, byesFor(format, places));
   const rest = ordered.slice(byes.length);
-  const needed = realMatches(format, format.places) * 2;
+  const needed = realMatches(format, places) * 2;
 
-  // Every slot holds one match for each table, and every match has two seats.
-  const perSlot = format.rounds[0].tables * 2;
-  const seats: Seat[] = Array(event.slots.length * perSlot).fill(null);
-  const at = (seat: number) => Math.floor(seat / perSlot);
+  // Each kickoff has a planned match count, including partially used tables.
+  const slotBySeat: number[] = [];
+  const seatsBySlot = event.slots.map(({ matches }, slot) =>
+    Array.from({ length: matches * 2 }, () => slotBySeat.push(slot) - 1),
+  );
+  const seats: Seat[] = Array(slotBySeat.length).fill(null);
+  const at = (seat: number) => slotBySeat[seat];
 
   // Try to seat one player. If the seat is taken, try to move that player along.
   // The visited set stops the search from going round in circles.
@@ -95,8 +100,7 @@ export function allocate(
           Number(b === e.preferred) - Number(a === e.preferred) || a - b,
       );
     for (const i of options)
-      for (let k = 0; k < perSlot; k++) {
-        const s = i * perSlot + k;
+      for (const s of seatsBySlot[i]) {
         if (visited.has(s)) continue;
         visited.add(s);
         const other = seats[s];
@@ -139,6 +143,9 @@ export function allocate(
       seats[m * 2] = seats[m * 2 + 1] = null;
       placed--;
     }
+
+  // Complete only when every bye and every real match has its players.
+  const complete = byes.length === byesFor(format, places) && placed === needed;
 
   // Only past matches that were played, and that came before this event, count.
   const played = history.filter((h) => h.played && h.eventStart < event.start);
@@ -193,7 +200,8 @@ export function allocate(
   let currentCost = originalCost;
 
   // Make up to 100 passes. Each pass takes the single best swap that lowers the cost.
-  for (let pass = 0; pass < 100; pass++) {
+  // A draw that is not complete is never used, so it is not balanced.
+  for (let pass = 0; complete && pass < 100; pass++) {
     // The best swap found so far in this pass.
     let best: [number, number] | undefined;
     let bestCost = currentCost;
@@ -240,10 +248,7 @@ export function allocate(
     waiting: ordered.filter((e) => !seated.has(e.id)),
     originalCost,
     currentCost,
-    // Complete only when every bye and every real match has its players.
-    complete:
-      byes.length === byesFor(format, format.places) &&
-      matches.length * 2 === needed,
+    complete,
   };
 }
 

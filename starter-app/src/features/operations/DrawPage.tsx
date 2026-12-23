@@ -185,8 +185,8 @@ function ReserveOffer({ waiting }: { waiting: Entry[] }) {
         )}
       </div>
       <p>
-        Offers expire after 24 hours or at Sunday 18:00, whichever comes first.
-        Reoffer an expired seat to the next eligible reserve.
+        Offers expire after 24 hours or at 18:00 the day before play, whichever
+        comes first. Reoffer an expired seat to the next eligible reserve.
       </p>
     </section>
   );

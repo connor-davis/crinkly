@@ -34,6 +34,7 @@ import {
   supervise,
 } from "../src/processor/organiser";
 import { type Action, clubActions } from "../src/domain/desk";
+import { termsVersion } from "../src/domain/terms";
 
 // OPS-01. Count SDK transaction calls and the actual public payload received
 // by a spectator. Rule reads, protocol overhead and billing are out of scope.
@@ -306,6 +307,7 @@ it("processes authenticated requests in the organiser browser and archives the r
         name: "Local Player",
         slots: [0, 1, 2, 3, 4, 5, 6, 7],
         knockouts: true,
+        terms: termsVersion,
       },
     };
 
@@ -329,6 +331,32 @@ it("processes authenticated requests in the organiser browser and archives the r
       revision: ++revision,
     });
     expect(await send(player, "demo-player", entry)).toEqual({ revision });
+
+    // A private entry with a different agreement must fail independent read-back.
+    const receipt = await getDocFromServer(doc(db, "operations/" + entry.id));
+    const checkEntry = () =>
+      checkPublication(db, entry.id, revision, receipt.get("fingerprint"));
+    await checkEntry();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const event = ctx.firestore().doc(tournamentPath(tid));
+      const entries = (await event.get()).get("entries");
+      expect(entries[0]).toMatchObject({ id: entry.id, terms: termsVersion });
+      try {
+        await event.update({
+          entries: [{ ...entries[0], terms: "2020-01-01" }],
+        });
+        await expect(checkEntry()).rejects.toThrow("entry agreement");
+      } finally {
+        await event.update({ entries });
+      }
+    });
+
+    // The command parser refuses missing and outdated terms on another submission.
+    const { terms: _terms, ...unsigned } = entry.action;
+    for (const action of [{ ...entry.action, terms: "2020-01-01" }, unsigned])
+      await expect(
+        send(player, "demo-player", { ...entry, id: randomUUID(), action }),
+      ).rejects.toThrow();
 
     // Fill the field and draw. No fixtures are public yet.
     await act({ kind: "fill" });
@@ -708,6 +736,7 @@ it("processes authenticated requests in the organiser browser and archives the r
         ...entry.action,
         kind: "join",
         knockouts: true,
+        terms: termsVersion,
         name,
       })),
     );
@@ -715,7 +744,13 @@ it("processes authenticated requests in the organiser browser and archives the r
 
     // Brook joins with the player account, after the three others.
     await act(
-      { ...entry.action, kind: "join", knockouts: true, name: "Brook" },
+      {
+        ...entry.action,
+        kind: "join",
+        knockouts: true,
+        terms: termsVersion,
+        name: "Brook",
+      },
       player,
       "demo-player",
     );

@@ -1,13 +1,15 @@
 // The app shell: the outer frame that handles sign-in, the side navigation, the mobile menu, and the page outlet.
+import { Opening, UpdatePrompt } from "./AppStatus";
 import { useInstallApp } from "./InstallApp";
 import { call } from "./api";
 import { Tour } from "./Tour";
 import { Access } from "./Access";
 import { Week, upcomingMonday, weekDates } from "../domain/week";
-import { defaultFormat } from "../domain/format";
+import { clockOf, defaultFormat } from "../domain/format";
 import { PublicView } from "../domain/week";
 import { Account, AccountLinks } from "../features/account/Account";
 import { AlertsBell } from "../features/alerts/Alerts";
+import { NotifyBanner } from "../features/alerts/NotifyBanner";
 import { Removed } from "../features/account/Removed";
 import { CommunityAction } from "../features/tournament/Community";
 import { installation } from "../domain/desk";
@@ -35,6 +37,7 @@ import {
   ChevronRight,
   GitFork,
   LayoutGrid,
+  ListChecks,
   Monitor,
   Trophy,
 } from "lucide-react";
@@ -46,17 +49,21 @@ import { memberPath } from "./paths";
 import {
   auth,
   db,
+  followOtherTabs,
   hosted,
   live,
   ownerTrial,
+  rememberStaff,
   usesWorker,
   timed,
   useRecord,
 } from "./firebase";
 import { areas, board } from "./model";
 import { pickSelected, useTournaments } from "./tournaments";
+import { boardScope } from "./boardSource";
 import { session, publicBoard } from "./sessionContext";
 import "../styles/shell.css";
+import "../styles/club.css";
 
 // Logo image used in the navigation and on the sign-in pages.
 const crest = "/crest-192.png";
@@ -77,6 +84,7 @@ const membership = z.object({
 // Links in the side navigation and mobile menu: path, label, and icon.
 const nav = [
   ["/", "Overview", LayoutGrid],
+  ["/tournaments", "Tournaments", ListChecks],
   ["/bracket", "Bracket", GitFork],
   ["/schedule", "Schedule", CalendarDays],
   ["/rules", "Rules", BookOpen],
@@ -104,6 +112,8 @@ export function Shell() {
   useEffect(
     () =>
       onAuthStateChanged(auth, (user) => {
+        // The next person on this device starts out forgotten, until they turn out to be staff.
+        if (!user) void rememberStaff(false).catch(() => {});
         setUid(user?.uid);
         setReady(true);
       }),
@@ -117,6 +127,13 @@ export function Shell() {
   });
   const role = grant?.value?.role;
   const member = !!uid && !!role;
+
+  // Only staff are remembered after the tab closes. A changed or lost role changes that too.
+  const known = !!role || grant?.cached === false;
+  useEffect(() => {
+    if (known) void rememberStaff(role === "staff").catch(() => {});
+  }, [uid, role, known]);
+  useEffect(followOtherTabs, []);
 
   // Members without a saved name start with their Google name. Once per account.
   const named = useRef<string>(undefined);
@@ -146,14 +163,13 @@ export function Shell() {
     ["/rules", "/privacy", "/terms"].includes(path) || spectator;
   const guestView = !member && publicRoute;
 
-  // Signed-out spectators only need scores. Reading the player book needs
-  // neither the installation status nor a live tournament subscription.
-  const listed = useTournaments(member || spectator);
-  // The tournament named by "?t=", or the featured one when it is absent or unknown.
+  // A direct spectator link requests only its board. Choosers need the directory.
   const picked = useSearch({
     strict: false,
     select: (s) => (s as { t?: string }).t,
   });
+  const scope = boardScope(path, picked, member || spectator);
+  const listed = useTournaments(scope);
   const selected = listed && pickSelected(listed.list, listed.featured, picked);
   const latest = useMemo(
     () =>
@@ -184,11 +200,22 @@ export function Shell() {
     }
   });
 
+  // When the saved copy was taken, so the offline note can say how old it is.
+  const [savedAt, setSavedAt] = useState<number | undefined>(() => {
+    try {
+      return Number(localStorage.getItem(cacheName + ".at")) || undefined;
+    } catch {
+      return undefined;
+    }
+  });
+
   // Store the latest live scores in the browser, so they still show offline.
   useEffect(() => {
-    if (ownerTrial || !latest || latest.cached) return;
+    if (ownerTrial || !latest || latest.cached || latest.error) return;
     setSaved(latest.value);
+    setSavedAt(Date.now());
     try {
+      localStorage.setItem(cacheName + ".at", String(Date.now()));
       if (latest.value)
         localStorage.setItem(cacheName, JSON.stringify(latest.value));
       else localStorage.removeItem(cacheName);
@@ -199,7 +226,12 @@ export function Shell() {
 
   // The scores to show. Use the saved copy when offline and no live data has arrived.
   const data =
-    (!connected || latest?.cached) && !latest?.value && saved
+    scope &&
+    (!connected || latest?.cached) &&
+    !latest?.error &&
+    (!latest?.value || (latest.cached && !selected)) &&
+    saved &&
+    (!picked || saved.id === picked)
       ? { value: saved, cached: true, error: false }
       : latest;
 
@@ -211,7 +243,8 @@ export function Shell() {
 
   // Mobile menu state, the update prompt, and the install button from its hook.
   const [open, setOpen] = useState(false);
-  const [updateApp, setUpdateApp] = useState<() => void>();
+  const [updateApp, setUpdateApp] = useState<() => Promise<void>>();
+  const [showUpdate, setShowUpdate] = useState(false);
   const { mobile, action: installAction } = useInstallApp();
 
   // In production, register the service worker. It offers an update when a new version is ready.
@@ -220,7 +253,8 @@ export function Shell() {
       void import("virtual:pwa-register").then(({ registerSW }) => {
         const update = registerSW({
           onNeedRefresh() {
-            setUpdateApp(() => () => void update(true));
+            setUpdateApp(() => () => update(true));
+            setShowUpdate(true);
           },
         });
       });
@@ -285,13 +319,7 @@ export function Shell() {
 
   // Show a loading screen until sign-in and setup have been checked.
   if (!ready || (setupRoute && installed === undefined))
-    return (
-      <div className="bootScreen" role="status">
-        {install?.error && connected
-          ? "Unable to load setup. Check your connection."
-          : "Opening Crinkly…"}
-      </div>
-    );
+    return <Opening error={!!install?.error && connected} />;
 
   // A person whose details are being, or have been, removed sees only that, and can no longer use the app.
   if (uid && (grant?.value?.erased || grant?.value?.erasing))
@@ -323,6 +351,8 @@ export function Shell() {
       <publicBoard.Provider
         value={{
           matches: data?.value && (data.value.phase ? data.value.matches : []),
+          name: data?.value?.name,
+          planRevision: data?.value?.planRevision,
           phase: data?.value?.phase,
           monday: data?.value?.monday,
           format,
@@ -330,12 +360,20 @@ export function Shell() {
           series: data?.value?.series,
           tournament: selected?.id,
           tournaments: listed?.list,
+          singleBoard: !!scope && scope !== "all",
           loaded: !!listed,
           paused: !!alert,
           cached: !connected || data?.cached || grant?.cached,
           error: data?.error,
         }}
       >
+        {updateApp && (
+          <UpdatePrompt
+            open={showUpdate}
+            onOpenChange={setShowUpdate}
+            update={updateApp}
+          />
+        )}
         <div
           className={
             standalone
@@ -372,6 +410,13 @@ export function Shell() {
                   {nav.map(([to, title, Icon]) => (
                     <Link
                       to={to}
+                      search={
+                        to === "/tv" ||
+                        ((to === "/bracket" || to === "/schedule") &&
+                          role === "player")
+                          ? { t: undefined }
+                          : undefined
+                      }
                       key={to}
                       activeOptions={{ exact: true, includeSearch: false }}
                     >
@@ -394,13 +439,23 @@ export function Shell() {
                       <SheetTitle>Crinkly Waterfall</SheetTitle>
                       <ScrollArea className="moreActions">
                         <SheetClose asChild>
+                          <Link className="footerAction" to="/tournaments">
+                            <ListChecks />
+                            Tournaments
+                          </Link>
+                        </SheetClose>
+                        <SheetClose asChild>
                           <Link className="footerAction" to="/leaderboard">
                             <Trophy />
                             Leaderboard
                           </Link>
                         </SheetClose>
                         <SheetClose asChild>
-                          <Link className="footerAction" to="/tv">
+                          <Link
+                            className="footerAction"
+                            to="/tv"
+                            search={{ t: undefined }}
+                          >
                             <Monitor />
                             TV view
                           </Link>
@@ -412,8 +467,14 @@ export function Shell() {
                         />
                         <div className="mobileUtility">
                           {updateApp && (
-                            <Button variant="outline" onClick={updateApp}>
-                              Update and reload
+                            <Button
+                              variant="outline"
+                              onClick={() => {
+                                setOpen(false);
+                                setShowUpdate(true);
+                              }}
+                            >
+                              Update available
                             </Button>
                           )}
                           <SheetClose asChild>
@@ -441,8 +502,12 @@ export function Shell() {
                 </a>
                 {!ownerTrial && (
                   <>
-                    <Link to="/bracket">Bracket</Link>
-                    <Link to="/schedule">Schedule</Link>
+                    <Link to="/bracket" search={{ t: undefined }}>
+                      Bracket
+                    </Link>
+                    <Link to="/schedule" search={{ t: undefined }}>
+                      Schedule
+                    </Link>
                   </>
                 )}
                 <Link to="/rules">Rules</Link>
@@ -453,7 +518,7 @@ export function Shell() {
             )}
             {!isTV && !standalone && !guestView && (
               <header className="topLine">
-                <Link className="compactBrand" to="/">
+                <Link className="compactBrand shrink-0" to="/">
                   <img src={crest} alt="" width="43" height="43" />
                   Crinkly
                 </Link>
@@ -480,7 +545,10 @@ export function Shell() {
                   {uid && <AlertsBell uid={uid} />}
                   <Tour role={role} />
                   {!live && (
-                    <Badge variant="outline" className="demoFlag">
+                    <Badge
+                      variant="outline"
+                      className="demoFlag max-[359px]:hidden!"
+                    >
                       {hosted ? "Test event" : "Local test"}
                     </Badge>
                   )}
@@ -497,8 +565,8 @@ export function Shell() {
             >
               <main className="scene" tabIndex={-1} id="main-content">
                 {(guestView || standalone) && updateApp && (
-                  <Button variant="outline" onClick={updateApp}>
-                    Update and reload
+                  <Button variant="outline" onClick={() => setShowUpdate(true)}>
+                    Update available
                   </Button>
                 )}
                 {standalone && (
@@ -507,6 +575,13 @@ export function Shell() {
                     Crinkly <span>Waterfall</span>
                   </a>
                 )}
+                {uid &&
+                  role === "player" &&
+                  (path === "/player" ||
+                    (path === "/player/entry" &&
+                      data?.value?.phase !== "Registration")) && (
+                    <NotifyBanner key={uid} uid={uid} />
+                  )}
                 {alert && (
                   <div role="alert" className="warn">
                     {alert}{" "}
@@ -544,10 +619,17 @@ export function Shell() {
                 {(!connected || data?.cached) && (
                   <p className="warn" role="status">
                     Offline · Last known scores
+                    {savedAt ? " from " + clockOf(savedAt) + " SAST" : ""}
                   </p>
                 )}
                 <Suspense fallback={<p role="status">Loading page…</p>}>
-                  <Week.Provider value={weekDates(data?.value?.monday, format)}>
+                  <Week.Provider
+                    value={weekDates(
+                      data?.value?.monday,
+                      format,
+                      data?.value?.matches,
+                    )}
+                  >
                     <PublicView.Provider value={guestView}>
                       {setupPage ? (
                         <Account setup />
@@ -581,8 +663,8 @@ export function Shell() {
                 <a href="/terms-of-use">Terms of use</a>
                 {!mobile && installAction}
                 {updateApp && (
-                  <Button variant="outline" onClick={updateApp}>
-                    Update and reload
+                  <Button variant="outline" onClick={() => setShowUpdate(true)}>
+                    Update available
                   </Button>
                 )}
               </footer>

@@ -44,7 +44,7 @@ import {
   seriesScopes,
   type Identity,
 } from "../domain/erasure";
-import { rebuild, topTen } from "../domain/standings";
+import { rateable, rebuild, topTen } from "../domain/standings";
 import { digest } from "./requests";
 
 // How many documents one page of a scan reads. Rules allow at most this many.
@@ -81,6 +81,37 @@ export type ErasureOptions = {
   size?: number;
   afterBatch?: (written: number) => void | Promise<void>;
 };
+
+// A series lists its players by account, so only the rows of the removed account are changed.
+// Another player with the same display name keeps their own rows.
+type Row = { name?: string; player?: string };
+function ownRows(data: DocumentData, at: number, target: string) {
+  const rows = [
+    ...(at >= 0 ? [data.standings?.[at], data.places?.[at]] : []),
+    ...((data.settlements ?? []) as Row[]).filter((r) => r.player === target),
+  ].filter(Boolean) as Row[];
+  return rows;
+}
+export function scrubSeries(
+  data: DocumentData,
+  at: number,
+  target: string,
+  label: string,
+) {
+  const mine = new Set(ownRows(data, at, target));
+  const swap = (rows?: Row[]) =>
+    rows?.map((r) => (mine.has(r) ? { ...r, name: label } : r));
+  const value = {
+    ...data,
+    ...(data.standings ? { standings: swap(data.standings) } : {}),
+    ...(data.places ? { places: swap(data.places) } : {}),
+    ...(data.settlements ? { settlements: swap(data.settlements) } : {}),
+  };
+  return {
+    value,
+    changed: [...mine].some((r) => r.name !== label),
+  };
+}
 
 // Reads every document in a collection, one page at a time, from the server.
 async function list(db: Firestore, path: string) {
@@ -207,7 +238,7 @@ export async function runErasure(db: Firestore, options: ErasureOptions = {}) {
     const monday = new Map(
       [...history, ...tournaments].map((d) => [
         d.id,
-        (d.data() as State).monday,
+        (d.data() as State).auditWeeks ?? [(d.data() as State).monday],
       ]),
     );
 
@@ -224,13 +255,13 @@ export async function runErasure(db: Firestore, options: ErasureOptions = {}) {
       // The staff and organiser views, the audit trail and the public board.
       for (const d of await list(db, "events/" + tid + "/views"))
         changed(d, tid, "views");
-      const week = monday.get(tid);
-      if (week)
-        for (const d of await list(
-          db,
-          "events/" + tid + "/weeks/" + week + "/audit",
-        ))
-          changed(d, tid, "audits");
+      for (const week of monday.get(tid) ?? [])
+        if (week)
+          for (const d of await list(
+            db,
+            "events/" + tid + "/weeks/" + week + "/audit",
+          ))
+            changed(d, tid, "audits");
       const board = await getDocFromServer(
         doc(db, "publicCompetitions/" + tid),
       );
@@ -264,7 +295,12 @@ export async function runErasure(db: Firestore, options: ErasureOptions = {}) {
       [...history, ...tournaments].map((d) => [d.id, d.data() as State]),
     );
     const seriesLabels = new Map<string, string>();
+    const seriesAt = new Map<string, number>();
     for (const d of await list(db, "series")) {
+      seriesAt.set(
+        d.id,
+        ((d.get("players") ?? []) as string[]).indexOf(target),
+      );
       let replacement = formerPlayer;
       for (const tid of d.get("tournaments") ?? []) {
         const event = states.get(tid);
@@ -287,7 +323,12 @@ export async function runErasure(db: Firestore, options: ErasureOptions = {}) {
     }
     for (const folder of seriesScopes)
       for (const d of await list(db, folder)) {
-        const r = scrubbed(d.data(), who(), seriesLabels.get(d.id));
+        const r = scrubSeries(
+          d.data(),
+          seriesAt.get(d.id) ?? -1,
+          target,
+          seriesLabels.get(d.id) ?? formerPlayer,
+        );
         if (r.changed)
           groups.push([
             {
@@ -393,9 +434,7 @@ export async function runErasure(db: Firestore, options: ErasureOptions = {}) {
   // Stage 3: the ratings and the top ten are rebuilt from the scrubbed states.
   if (stage <= 3) {
     const { tournaments, history } = await ids();
-    const settled = history
-      .map((d) => d.data() as State)
-      .filter((s) => ["Complete", "Abandoned"].includes(s.phase));
+    const settled = history.map((d) => d.data() as State).filter(rateable);
     const running = tournaments
       .map((d) => d.data() as State)
       .filter((s) => ["Playing", "Reconciliation"].includes(s.phase));
@@ -409,6 +448,7 @@ export async function runErasure(db: Firestore, options: ErasureOptions = {}) {
         ...rebuild([...settled, ...running], true).report,
         week: old.week,
         revision: old.revision,
+        ...(old.operation ? { operation: old.operation } : {}),
       });
       const values = (r: typeof old) =>
         JSON.stringify(r.players.map((p) => [p.value, p.frames]).sort()) +
@@ -533,11 +573,14 @@ export async function findTraces(
   const tournaments = await list(db, "tournaments");
   const history = await list(db, "history");
   const tids = new Map(
-    [...history, ...tournaments].map((d) => [d.id, (d.data() as State).monday]),
+    [...history, ...tournaments].map((d) => [
+      d.id,
+      (d.data() as State).auditWeeks ?? [(d.data() as State).monday],
+    ]),
   );
   for (const d of tournaments) check(d, d.id);
   for (const d of history) check(d, d.id);
-  for (const [tid, week] of tids) {
+  for (const [tid, weeks] of tids) {
     const board = await getDocFromServer(doc(db, "publicCompetitions/" + tid));
     if (board.exists()) check(board, tid);
     for (const sub of ["entries", "views", "applications"])
@@ -545,16 +588,25 @@ export async function findTraces(
         if (d.id === target) found.push(d.ref.path);
         else check(d, tid);
       }
-    if (week)
-      for (const d of await list(
-        db,
-        "events/" + tid + "/weeks/" + week + "/audit",
-      ))
-        check(d, tid);
+    for (const week of weeks)
+      if (week)
+        for (const d of await list(
+          db,
+          "events/" + tid + "/weeks/" + week + "/audit",
+        ))
+          check(d, tid);
   }
 
+  const seriesAt = new Map(
+    (await list(db, "series")).map((d) => [
+      d.id,
+      ((d.get("players") ?? []) as string[]).indexOf(target),
+    ]),
+  );
   for (const folder of seriesScopes)
-    for (const d of await list(db, folder)) check(d);
+    for (const d of await list(db, folder))
+      if (leaks(ownRows(d.data(), seriesAt.get(d.id) ?? -1, target), who()))
+        found.push(d.ref.path);
 
   // Club-wide records and the player's own records.
   for (const d of await list(db, "clubAudit")) check(d);

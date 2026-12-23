@@ -4,6 +4,8 @@ import {
   arrivalWindow,
   autoSettleGrace,
   calendar,
+  times,
+  type Placed,
 } from "../../domain/calendar";
 import type { Format } from "../../domain/format";
 import { timed } from "../../app/firebase";
@@ -28,7 +30,7 @@ export function arrivalStatus(
   index: number,
   now: number,
   format?: Format,
-  match?: { slot?: number },
+  match?: Placed,
 ) {
   // The check-in window for this match, and whether we are before or after it.
   const { open, cutoff } = arrivalWindow(
@@ -61,7 +63,16 @@ export function arrivalStatus(
 // Schedule the next local UI change only. Firestore submission times decide
 // each action, including after a phone has slept through a deadline.
 // Returns the current time, updated at each match deadline (or every 250 ms when ticking).
-export function useMatchTime(monday: string, ticking = false, format?: Format) {
+// A match that was moved (startsAt) adds its own moments.
+export function useMatchTime(
+  monday: string,
+  ticking = false,
+  format?: Format,
+  index = 0,
+  match?: Placed,
+) {
+  const startsAt = match?.startsAt;
+
   // The current time, kept fresh for the screen.
   const [now, setNow] = useState(Date.now);
 
@@ -72,14 +83,28 @@ export function useMatchTime(monday: string, ticking = false, format?: Format) {
     // Every moment in the match day that changes what the screen should show.
     // Each qualifier slot and each knockout match has a check-in window, a kickoff and a clock limit.
     const c = calendar(monday, format);
-    const slotMs = c.format.rounds[0].minutes * 60000;
+    const moved =
+      startsAt === undefined
+        ? undefined
+        : times(c, index, { slot: match?.slot, startsAt });
     const boundaries = [
+      ...(moved
+        ? [
+            [
+              moved.open,
+              moved.arrival + 1,
+              moved.arrival + autoSettleGrace + 1,
+              moved.kickoff,
+              moved.end - 600000,
+            ],
+          ]
+        : []),
       ...c.slots.map((s) => [
         s.open,
         s.arrival + 1,
         s.arrival + autoSettleGrace + 1,
         s.at,
-        s.at + slotMs - 600000,
+        s.at + s.minutes * 60000 - 600000,
       ]),
       ...c.knockouts.map((k) => [
         k.open,
@@ -120,7 +145,7 @@ export function useMatchTime(monday: string, ticking = false, format?: Format) {
       document.removeEventListener("visibilitychange", refresh);
       window.removeEventListener("pageshow", refresh);
     };
-  }, [monday, ticking, format]);
+  }, [monday, ticking, format, index, match?.slot, startsAt]);
 
   return now;
 }

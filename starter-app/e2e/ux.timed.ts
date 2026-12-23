@@ -7,9 +7,10 @@ import { getFirestore } from "firebase-admin/firestore";
 import { demoTournament } from "../src/app/demo";
 import { calendar } from "../src/domain/calendar";
 import { blank, project } from "../src/domain/competition";
+import { termsVersion } from "../src/domain/terms";
 import { answerWindow } from "../src/domain/dayCheck";
 import { publicBoard } from "../src/processor/organiser";
-import { fits } from "./interactions";
+import { choose, fits } from "./interactions";
 import { decide, night } from "../tests/helpers/matchNight";
 
 // Stops unless the test Firestore emulator is running.
@@ -107,6 +108,16 @@ test("player: day-before answer, can't make it and reserve stand-by take one tap
   cant.within(1);
   await fits(page);
 
+  // The next match shows, and once frames are played the player can no longer pull out here.
+  await expect(page.getByText("Your next match")).toBeVisible();
+  const mine = s.fixtures.find((m) => m.seats.includes(0))!;
+  Object.assign(mine, { x: 1, status: "Provisional" });
+  await publish();
+  await expect(
+    page.getByRole("button", { name: "I can't make it" }),
+  ).toBeDisabled();
+  await expect(page.getByText("Your match has already started.")).toBeVisible();
+
   // A reserve stands by with one tap.
   s = night();
   const reserve = s.reserves![0];
@@ -119,6 +130,101 @@ test("player: day-before answer, can't make it and reserve stand-by take one tap
   await shot(page, "player-standby");
   standby.within(1);
   await fits(page);
+});
+
+test("player: entering takes two choices, a tick and Enter", async ({
+  page,
+}) => {
+  // Registration is open, and the player has no place yet.
+  const c = calendar("2027-02-08");
+  const uid = "demo-player";
+  const s = decide(
+    blank(),
+    {
+      kind: "create",
+      name: "Entry Cup",
+      monday: c.monday,
+      allowOverlap: false,
+      format: { ...c.format, fee: 150, answerBy: "19:30" },
+    },
+    c.priorityOpen,
+  );
+  const batch = db.batch();
+  batch.set(db.doc("tournaments/" + s.id), s);
+  batch.set(db.doc("publicCompetitions/" + s.id), publicBoard(s));
+  batch.set(db.doc("events/" + s.id + "/entries/" + uid), {
+    summary: "UX",
+    desk: project(s, "player", uid),
+  });
+  await batch.commit();
+  await signIn(page, "player/register", "Player");
+  await clock(page, c.publicOpen + 1000);
+
+  // Enter stays off until the box is ticked: one slot, the Friday box, the terms box, then Enter.
+  const taps = counter();
+  const enter = page.getByRole("button", { name: "Submit entry" });
+  await page.getByLabel("Public player name").fill("Morgan");
+  await taps.tap(page.getByRole("checkbox", { name: /Mon 17:00/ }));
+  await taps.tap(page.getByRole("checkbox", { name: /I can check in on/ }));
+  await expect(enter).toBeDisabled();
+  const agree = page.getByRole("checkbox", { name: /I agree to the Terms/ });
+  await expect(agree).toHaveAccessibleName(/R150.*19:30/);
+  await taps.tap(agree);
+  await expect(enter).toBeEnabled();
+  await enter.scrollIntoViewIfNeeded();
+  await shot(page, "player-enter");
+  await fits(page);
+  await taps.tap(enter);
+  taps.within(4);
+  const request = db.doc("requests/" + uid);
+  await expect
+    .poll(async () => (await request.get()).get("action.terms"))
+    .toBe(termsVersion);
+  await request.delete();
+  await db.doc("tournaments/" + s.id).delete();
+});
+
+test("switching to a free tournament in the same week needs fresh agreement", async ({
+  page,
+}) => {
+  const c = calendar("2027-02-08");
+  const paid = decide(
+    blank(),
+    {
+      kind: "create",
+      name: "Paid Cup",
+      monday: c.monday,
+      allowOverlap: true,
+    },
+    c.priorityOpen,
+  );
+  const free = {
+    ...paid,
+    id: "2027-02-08-ff1234",
+    name: "Free Cup",
+    format: { ...paid.format, fee: 0 },
+  };
+  const other = db.doc("publicCompetitions/" + free.id);
+  try {
+    await db
+      .batch()
+      .set(db.doc("publicCompetitions/" + paid.id), publicBoard(paid))
+      .delete(db.doc("events/" + paid.id + "/entries/demo-player"))
+      .set(other, publicBoard(free))
+      .commit();
+    await signIn(page, "player/register", "Player");
+    await clock(page, c.publicOpen + 1000);
+    const agree = page.getByRole("checkbox", { name: /I agree to the Terms/ });
+    await expect(agree).toHaveAccessibleName(/R100/);
+    await agree.check();
+    await choose(page, "Tournament", /Free Cup/);
+    await expect(agree).toHaveAccessibleName(
+      "I agree to the Terms and Rules for this tournament.",
+    );
+    await expect(agree).not.toBeChecked();
+  } finally {
+    await other.delete();
+  }
 });
 
 test("staff: one big button per step, check in both players and start the match", async ({
@@ -187,18 +293,93 @@ test("staff: one big button per step, check in both players and start the match"
   taps.within(3);
 });
 
-test("organiser: create with defaults in one tap after the name, sponsors in three", async ({
+test("organiser: stopping a tournament halfway says who gets a refund", async ({
+  page,
+}) => {
+  const s = night(100);
+  Object.assign(s.fixtures[0], { x: 2, status: "Approved" });
+  const batch = db.batch();
+  batch.set(db.doc("tournaments/" + s.id), s);
+  batch.set(db.doc("publicCompetitions/" + s.id), publicBoard(s));
+  batch.set(db.doc("events/" + s.id + "/views/organiser"), {
+    summary: "UX",
+    desk: project(s, "organiser", "demo-organiser"),
+  });
+  await batch.commit();
+  await signIn(page, "organiser/tournament", "Organiser");
+  await page.getByRole("button", { name: "Stop tournament for good" }).click();
+  await expect(
+    page.getByText("Players still in get a full refund."),
+  ).toBeVisible();
+  await page.getByLabel("Why is it stopping?").fill("Venue closed");
+  await expect(
+    page.getByRole("button", { name: "Stop and refund" }),
+  ).toBeEnabled();
+  await page
+    .getByRole("button", { name: "Stop and refund" })
+    .scrollIntoViewIfNeeded();
+  await choose(page, "Fees of knocked-out players", /next prize pot/);
+  await expect(page.getByText("They go to the prize fund")).toBeVisible();
+  await shot(page, "organiser-stop");
+  await fits(page);
+  await page.getByRole("button", { name: "Stop and refund" }).click();
+  const request = db.doc("requests/demo-organiser");
+  await expect
+    .poll(async () => (await request.get()).get("action"))
+    .toEqual({ kind: "cancel", reason: "Venue closed", fees: "fund" });
+  await request.delete();
+  await db.doc("tournaments/" + s.id).delete();
+});
+
+test("organiser: calendar day settings fit the phone and apply to all selected days on request", async ({
+  page,
+}) => {
+  await signIn(page, "organiser/tournament", "Organiser");
+  await page.getByRole("button", { name: "Use club week" }).click();
+  const calendar = page.locator(".playCalendar");
+  const days = calendar.locator('[data-play="first"]');
+  await expect(days.first()).toBeVisible();
+  await calendar.scrollIntoViewIfNeeded();
+  await fits(page);
+  await shot(page, "organiser-calendar");
+  await days.first().click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  expect(
+    await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+  ).toBe(true);
+  await shot(page, "organiser-day");
+  await dialog.getByLabel("Qualifiers tables", { exact: true }).fill("2");
+  await dialog.getByRole("checkbox", { name: /Use these settings/ }).click();
+  await dialog.getByRole("button", { name: "Save day" }).click();
+  await days.nth(1).click();
+  await expect(
+    dialog.getByLabel("Qualifiers tables", { exact: true }),
+  ).toHaveValue("2");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await fits(page);
+});
+
+test("player: empty tournament page fits the phone", async ({ page }) => {
+  await signIn(page, "player/tournaments", "Player");
+  await expect(page.locator(".clubDates")).toBeVisible();
+  await fits(page);
+  await shot(page, "player-empty");
+});
+
+test("organiser: choose the club week and create in two taps after the name", async ({
   page,
 }) => {
   await signIn(page, "organiser/tournament", "Organiser");
   await page.getByLabel("Tournament name").fill("UX Cup");
+  const taps = counter();
+  await taps.tap(page.getByRole("button", { name: "Use club week" }));
   const create = page.getByRole("button", { name: "Create tournament" });
   await expect(create).toBeEnabled();
   await shot(page, "organiser-create");
   await fits(page);
-  const taps = counter();
   await taps.tap(create);
-  taps.within(1);
+  taps.within(2);
 });
 
 test("organiser: adding a sponsor takes three taps and fits the phone", async ({

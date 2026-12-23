@@ -1,5 +1,8 @@
+import { ClubEmpty } from "../../components/ClubEmpty";
 // Player's receipts page: prizes, entry fee status and receipt references per event.
 import { Link } from "@tanstack/react-router";
+import { useContext } from "react";
+import { publicBoard } from "../../app/sessionContext";
 import { Banknote, ReceiptText, Trophy } from "lucide-react";
 import { Card } from "../../components/ui/card";
 import { useRecord } from "../../app/firebase";
@@ -30,6 +33,8 @@ const status = {
   Refunded: "Refund recorded",
   Credited: "Entry credit issued",
   "Kept by bar": "Entry fee kept by the bar",
+  "Moved to prize fund":
+    "Entry fee moved to the prize fund, less the venue cut",
 };
 
 // Shows the signed-in player's statement for each event they took part in.
@@ -41,6 +46,7 @@ export function PlayerReceipts({
   credit: boolean;
 }) {
   // Load this player's statement; stop early with a clear message if it is not ready.
+  const { tournaments } = useContext(publicBoard);
   const record = useRecord(statementPath(uid), statements, {
     allowMissing: true,
   });
@@ -56,8 +62,9 @@ export function PlayerReceipts({
     return <p role="status">Reconnect to check your latest receipts.</p>;
 
   // Newest event first, and add up all prizes for the total.
+  const byId = new Map(tournaments?.map((t) => [t.id, t]));
   const events = Object.entries(record.value ?? {}).sort(([a], [b]) =>
-    b.localeCompare(a),
+    (byId.get(b)?.monday ?? b).localeCompare(byId.get(a)?.monday ?? a),
   );
   const awards = events.reduce(
     (total, [, row]) => total + (row.award?.amount ?? 0),
@@ -88,16 +95,11 @@ export function PlayerReceipts({
         )}
       </Card>
       {!events.length ? (
-        <Card className="settingPanel">
-          <h2>No receipts yet</h2>
-          <p>
-            When an official records your payment or applies your entry credit,
-            the receipt will appear here.
-          </p>
+        <ClubEmpty state="receipt">
           <Link className="textLink" to="/player/entry">
             My entry
           </Link>
-        </Card>
+        </ClubEmpty>
       ) : (
         <div className="settingsGrid operationsGrid">
           {events.map(([week, { fee, award }]) => (
@@ -105,8 +107,12 @@ export function PlayerReceipts({
               <h2>
                 {week.startsWith("series-")
                   ? "Series winnings"
-                  : weekDates(week.slice(0, 10)).range}
+                  : weekDates(
+                      byId.get(week)?.monday ?? week.slice(0, 10),
+                      byId.get(week)?.format,
+                    ).range}
               </h2>
+              {byId.get(week)?.name && <strong>{byId.get(week)?.name}</strong>}
               {award && (
                 <div className="timeRow gold">
                   <strong className="inline-flex items-center gap-2">

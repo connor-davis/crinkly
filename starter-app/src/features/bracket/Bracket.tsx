@@ -1,8 +1,16 @@
 // The tournament bracket: match boxes, player marks, the round tabs and the prize chart.
+import type { Tournament } from "../../app/tournaments";
+import { defaultFormat, race, type Format } from "../../domain/format";
 import { PrizeTable } from "../tournament/Sponsors";
 import { prizePool } from "../../domain/sponsors";
 import { eventPrizes } from "../../domain/desk";
-import { dayName, stages } from "../../domain/format";
+import {
+  byesFor,
+  dayName,
+  fieldSize,
+  stages,
+  ids as fixtureIds,
+} from "../../domain/format";
 import { Button } from "../../components/ui/button";
 import { PublicView } from "../../domain/week";
 import { useState, useRef, useContext } from "react";
@@ -72,9 +80,14 @@ export function Mark({ name }: { name: string }) {
   );
 }
 
+// A match with its last frame played waits for approval. It is no longer live.
+export const liveLabel = (m: Match, format: Format) =>
+  Math.max(m.x, m.y) >= race(format, m.id) ? "Awaiting approval" : "Live";
+
 // One match box. It links to the match page and shows the score or the status.
 // Public viewers see the box but cannot follow the link.
 export function Bout({ m }: { m: Match }) {
+  const { format } = useContext(publicBoard);
   return (
     <Link
       disabled={useContext(PublicView)}
@@ -90,7 +103,7 @@ export function Bout({ m }: { m: Match }) {
         {m.hold ? (
           <b>{m.hold}</b>
         ) : m.status === "Provisional" ? (
-          <b>{m.outcome ?? "Live"}</b>
+          <b>{m.outcome ?? liveLabel(m, format)}</b>
         ) : m.status === "Approved" ? (
           <span>{m.outcome ?? (m.advance ? "Walkover" : "FT")}</span>
         ) : null}
@@ -141,9 +154,15 @@ export function Bracket({
   const [round, setRound] = useState(0);
   const scroll = useRef<HTMLDivElement>(null);
   const every = stages(format);
-  const rounds = every.slice(all ? 0 : 1);
+  const directQuarters = format.balanced && format.bracket === 8;
+  const rounds = every.slice(all || directQuarters ? 0 : 1);
+  const byes = new Set(
+    fixtureIds(format).slice(0, byesFor(format, fieldSize(format, matches))),
+  );
   // The knockout view is named after its day, or "Knockouts" when they run over several days.
-  const days = new Set(format.rounds.slice(1).map((r) => r.date));
+  const days = new Set(
+    format.rounds.slice(1).flatMap((r) => r.days ?? [r.date]),
+  );
   const knockouts = days.size === 1 ? dayName([...days][0]) : "Knockouts";
 
   // Scrolls the tree to round i and marks that round as the current one.
@@ -169,7 +188,7 @@ export function Bracket({
         ) : (
           <h2>Championship bracket</h2>
         )}
-        {!tv && (
+        {!tv && !directQuarters && (
           <div className="mode" aria-label="Bracket view">
             {[knockouts, "All rounds"].map((label, i) => (
               <Button
@@ -266,7 +285,9 @@ export function Bracket({
                             every[every.findIndex((s) => s.name === name) - 1];
                           const label = prev
                             ? prev.ids[i * 2 + n] + " winner"
-                            : "Open place";
+                            : n === 1 && byes.has(id)
+                              ? "Bye"
+                              : "Open place";
                           return (
                             <div key={n} className="side">
                               <Mark name={label} />
@@ -344,25 +365,34 @@ const rand = (n: number) => "R" + n.toLocaleString("en-US");
 export function PrizeChart({
   currentPot,
   final,
+  event,
 }: {
+  event?: Tournament;
   currentPot?: number;
   final?: Match;
 }) {
   const example = currentPot === undefined;
-  const { format, series } = useContext(publicBoard);
+  const selected = useContext(publicBoard);
+  const format = event
+    ? (event.format ?? defaultFormat(event.monday!))
+    : selected.format;
+  const series = event ? event.series : selected.series;
   const retained =
     currentPot ??
     format.places *
       (format.fee - Math.round((format.fee * format.venueCut) / 100));
-  const pot = prizePool(retained, format.sponsors);
-  const { champion, runnerUp, semi, quarter } = eventPrizes(
+  const pot = prizePool(retained, format.sponsors, format.carryIn);
+  const { champion, runnerUp, semi, quarter, carry } = eventPrizes(
     retained,
     format.split,
     final,
     format.sponsors,
+    format.fee,
+    format.carryIn,
   );
   const walkover = final?.outcome === "Walkover";
-  if (series)
+  const showRunnerUp = !walkover && format.split.length > 1;
+  if (series && !event)
     return (
       <PrizeTable
         format={format}
@@ -384,18 +414,27 @@ export function PrizeChart({
   return (
     <section className="prize">
       <h2>
-        {walkover
-          ? "Final walkover prize"
-          : example
-            ? "Potential prizes"
-            : "Projected prizes"}
+        {series
+          ? "Series contribution"
+          : event?.phase === "Complete"
+            ? "Final prizes"
+            : walkover
+              ? "Final walkover prize"
+              : example
+                ? "Potential prizes"
+                : "Projected prizes"}
       </h2>
       <div className="prizeData">
         <figure>
           <svg
             viewBox="0 0 120 120"
             role="img"
-            aria-label={`${example ? "Full field example" : "Current pot"} ${rand(pot)}. Champion ${rand(champion)}. Runner-up share ${rand(runnerUp)}.`}
+            aria-label={
+              series
+                ? "Series contribution " + rand(pot)
+                : `${example ? "Full field example" : "Current pot"} ${rand(pot)}. Champion ${rand(champion)}.` +
+                  (showRunnerUp ? ` Runner-up share ${rand(runnerUp)}.` : "")
+            }
           >
             <circle
               cx="60"
@@ -416,8 +455,13 @@ export function PrizeChart({
               stroke="#e5bc51"
               strokeWidth="8"
               fill="none"
+              opacity={pot ? 1 : 0}
               strokeDasharray={
-                pot ? `${champion / pot} ${runnerUp / pot}` : "0 1"
+                series && pot
+                  ? "1 0"
+                  : pot
+                    ? `${champion / pot} ${1 - champion / pot}`
+                    : "0 1"
               }
             />
           </svg>
@@ -426,53 +470,60 @@ export function PrizeChart({
             <small>{example ? "Full field" : "Current pot"}</small>
           </figcaption>
         </figure>
-        <div className="flex flex-col gap-4">
-          <div>
-            <span>
-              <Trophy size={14} /> Champion
-            </span>
-            <b>{rand(champion)}</b>
+        {series ? (
+          <p>The whole pot goes into the series.</p>
+        ) : (
+          <div className="flex flex-col gap-4">
+            <div>
+              <span>
+                <Trophy size={14} /> Champion
+              </span>
+              <b>{rand(champion)}</b>
+            </div>
+            {showRunnerUp && (
+              <div>
+                <span>
+                  <Medal size={14} /> Runner-up
+                </span>
+                <b>{rand(runnerUp)}</b>
+              </div>
+            )}
+            {/* Third and fourth share their prize, as do the quarter-final losers. */}
+            {format.split.length > 2 && (
+              <div>
+                <span>
+                  <Medal size={14} /> 3rd and 4th, each
+                </span>
+                <b>{rand(semi)}</b>
+              </div>
+            )}
+            {format.split.length > 4 && (
+              <div>
+                <span>
+                  <Medal size={14} /> 5th, each
+                </span>
+                <b>{rand(quarter)}</b>
+              </div>
+            )}
           </div>
-          {!walkover && (
-            <div>
-              <span>
-                <Medal size={14} /> Runner-up
-              </span>
-              <b>{rand(runnerUp)}</b>
-            </div>
-          )}
-          {/* Third and fourth share their prize, as do the quarter-final losers. */}
-          {format.split.length > 2 && (
-            <div>
-              <span>
-                <Medal size={14} /> 3rd and 4th, each
-              </span>
-              <b>{rand(semi)}</b>
-            </div>
-          )}
-          {format.split.length > 4 && (
-            <div>
-              <span>
-                <Medal size={14} /> 5th, each
-              </span>
-              <b>{rand(quarter)}</b>
-            </div>
-          )}
-        </div>
+        )}
       </div>
+      {!series && carry > 0 && <p>Prize fund carry-over · {rand(carry)}</p>}
       <p>
-        {walkover
-          ? "A final walkover keeps the published prize split. Check confirmed awards with the organiser."
-          : example
-            ? "Example with " +
-              format.places +
-              " players paying R" +
-              format.fee +
-              " each" +
-              (format.venueCut
-                ? ", less the venue's " + format.venueCut + "%."
-                : ".")
-            : "Based on entry fees received, less refunds."}
+        {event && !walkover
+          ? null
+          : walkover
+            ? "A final walkover keeps the published prize split. Check confirmed awards with the organiser."
+            : example
+              ? "Example with " +
+                format.places +
+                " players paying R" +
+                format.fee +
+                " each" +
+                (format.venueCut
+                  ? ", less the venue's " + format.venueCut + "%."
+                  : ".")
+              : "Based on entry fees received, less refunds."}
       </p>
     </section>
   );

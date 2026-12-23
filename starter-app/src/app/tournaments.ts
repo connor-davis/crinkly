@@ -1,14 +1,39 @@
 // Lists the published tournament boards and picks the featured one.
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
+import { useLiveQuery } from "@tanstack/react-db";
+import { createBoardCollection } from "./boardCollection";
 import type { z } from "zod";
-import { collection, limit, onSnapshot, query, where } from "./data";
+import { type BoardScope } from "./boardSource";
 import { db } from "./firebase";
 import { board } from "./model";
-import { finished, tournamentIdPattern } from "../domain/tournaments";
-import { weekDates } from "../domain/week";
+import {
+  finished,
+  tournamentIdPattern,
+  window as tournamentWindow,
+} from "../domain/tournaments";
+import { upcomingMonday, weekDates } from "../domain/week";
 
 // One published tournament board, with its id taken from the document name.
 export type Tournament = z.infer<typeof board> & { id: string };
+
+// Suggest the first free standard week, including the registration period.
+// The organiser can still pick other dates, including agreed overlaps.
+export function nextAvailableStart(list: Tournament[], now = Date.now()) {
+  let start = upcomingMonday(now);
+  const occupied = list
+    .flatMap((t) =>
+      t.monday && !finished(t.phase ?? "")
+        ? [tournamentWindow(t.monday, t.format)]
+        : [],
+    )
+    .sort((a, b) => a.from - b.from);
+  for (const other of occupied) {
+    const proposed = tournamentWindow(start);
+    if (proposed.to <= other.from) break;
+    if (proposed.from < other.to) start = upcomingMonday(other.to);
+  }
+  return start;
+}
 
 // Picks the tournament to show by default: the earliest one that has not finished.
 // When all of them have finished, it is the latest one.
@@ -48,50 +73,24 @@ export function pickSelected(
 export const tournamentLabel = (t: Tournament) =>
   (t.name ?? "Tournament") +
   " · " +
-  weekDates(t.monday).range +
+  weekDates(t.monday, t.format).range +
   " · " +
   (t.phase ?? "");
 
-// Listens to every published board, up to fifty. Returns nothing until the first answer arrives.
-export function useTournaments(enabled: boolean) {
-  const [state, setState] = useState<{
-    list: Tournament[];
-    cached: boolean;
-    error: boolean;
-  }>();
-  useEffect(() => {
-    if (!enabled) return;
-
-    // Only strict, published boards count. Other public records, such as the installation, are skipped.
-    return onSnapshot(
-      query(
-        collection(db, "publicCompetitions"),
-        where("published", "==", true),
-        limit(50),
-      ),
-      { includeMetadataChanges: true },
-      (snap) => {
-        if (snap.metadata.hasPendingWrites) return;
-        setState({
-          list: snap.docs.flatMap((d) => {
-            const parsed = board.safeParse(d.data());
-            return parsed.success ? [{ ...parsed.data, id: d.id }] : [];
-          }),
-          cached: snap.metadata.fromCache,
-          error: false,
-        });
-      },
-      () => setState({ list: [], cached: false, error: true }),
-    );
-  }, [enabled]);
-
-  // Nothing is shown for a signed-out visitor who may not read the boards.
-  // The result keeps its identity until the boards change.
-  return useMemo(
-    () =>
-      enabled && state
-        ? { ...state, featured: pickFeatured(state.list) }
-        : undefined,
-    [enabled, state],
-  );
+// A scope change must never briefly display another tournament’s matches.
+export function useTournaments(scope: BoardScope) {
+  const collection = useMemo(() => createBoardCollection(db, scope), [scope]);
+  const { data } = useLiveQuery(collection);
+  return useMemo(() => {
+    if (!scope || !data) return;
+    const status = data.find((r) => "cached" in r);
+    if (!status || !("cached" in status)) return;
+    const list = data.flatMap((row) => ("event" in row ? [row.event] : []));
+    return {
+      list,
+      cached: status.cached,
+      error: status.error,
+      featured: pickFeatured(list),
+    };
+  }, [data, scope]);
 }

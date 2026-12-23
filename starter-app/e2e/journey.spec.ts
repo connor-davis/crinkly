@@ -34,14 +34,22 @@ async function returning(page: Page, email: string) {
   else await enter.click();
   const provider = await popup;
   await expect(provider).toHaveURL(/^http:\/\/127\.0\.0\.1:19098\//);
-  const account = provider.getByText(email, { exact: true });
-  if (touch) await account.tap({ timeout: 12000 });
-  else await account.click({ timeout: 12000 });
-  await expect
-    .poll(() => provider.isClosed(), {
-      message: "The emulator account picker must close",
-    })
-    .toBe(true);
+  const account = provider
+    .locator(".js-reuse-account")
+    .filter({ has: provider.getByText(email, { exact: true }) });
+  // The emulator can miss a tap made the moment its list appears, so tap again if it stays open.
+  await expect(async () => {
+    if (!provider.isClosed())
+      await (touch
+        ? account.tap({ timeout: 3000 })
+        : account.click({ timeout: 3000 }));
+    await expect
+      .poll(() => provider.isClosed(), {
+        message: "The emulator account picker must close",
+        timeout: 3000,
+      })
+      .toBe(true);
+  }).toPass({ timeout: 20000 });
   await expect(page.locator(".authScene")).toHaveCount(0);
 }
 
@@ -69,6 +77,10 @@ async function liveTournament() {
 // Types a name into the create form, then creates the tournament on the default Monday.
 async function createTournament(page: Page, name: string) {
   await page.getByLabel("Tournament name").fill(name);
+  await page.getByRole("button", { name: "Use club week" }).click();
+  await page.getByRole("button", { name: "More options" }).click();
+  await page.getByRole("button", { name: "Add place", exact: true }).click();
+  await page.getByRole("button", { name: "70 / 30" }).click();
   await page.getByRole("button", { name: "Create tournament" }).click();
 }
 
@@ -122,7 +134,7 @@ async function setup(page: Page, browser: Browser) {
   ).toBeVisible();
   await page.getByText("Skip tour").click();
   await expect(
-    page.getByRole("heading", { name: "New tournament", level: 2 }),
+    page.getByRole("heading", { name: "Tournament details", level: 2 }),
   ).toBeVisible();
   // Checks the ratings guide opens, but only when the private guide file exists.
   if (existsSync("../project/revised/Crinkly-Ratings.html")) {
@@ -179,8 +191,15 @@ async function tournament(page: Page, browser: Browser) {
   ]) {
     if (label.includes("sample players"))
       await page.getByRole("button", { name: "Test tools" }).click();
-    if (label === "Create tournament")
+    if (label === "Create tournament") {
       await page.getByLabel("Tournament name").fill("Journey Cup");
+      await page.getByRole("button", { name: "Use club week" }).click();
+      await page.getByRole("button", { name: "More options" }).click();
+      await page
+        .getByRole("button", { name: "Add place", exact: true })
+        .click();
+      await page.getByRole("button", { name: "70 / 30" }).click();
+    }
     await page.getByRole("button", { name: label }).click();
     if (label === "Create tournament") {
       await expect(page.getByText(/Saved · Update #\d+/)).toBeVisible();
@@ -190,7 +209,7 @@ async function tournament(page: Page, browser: Browser) {
       try {
         await duty.goto("http://127.0.0.1:5183/app/schedule");
         await expect(
-          duty.getByText(/Every night\s*Crinkly staff/),
+          duty.getByRole("heading", { name: "Playing schedule" }),
         ).toBeVisible();
         await duty.goto("http://127.0.0.1:5183/app/staff/incidents");
         await returning(duty, official);
@@ -285,6 +304,9 @@ async function tournament(page: Page, browser: Browser) {
         await entrant.getByRole("checkbox", { name: /Mon 17:00/ }).click();
         await entrant
           .getByRole("checkbox", { name: /I can check in on Friday/ })
+          .click();
+        await entrant
+          .getByRole("checkbox", { name: /I agree to the Terms/ })
           .click();
         await fits(entrant);
         await entrant.getByRole("button", { name: "Submit entry" }).click();
@@ -420,6 +442,7 @@ async function tournament(page: Page, browser: Browser) {
 
   // Approves the result, even though the first replies fail, and checks nothing is repeated.
   await page.getByText("Approve result").click();
+  await page.getByText("Confirm approval").click();
   await expect(page.getByText("Q2 · Monday 18:30")).toBeVisible();
   await expect(page.getByText(/Do not repeat the action/)).toBeVisible();
   await expect(
@@ -626,6 +649,7 @@ async function tournament(page: Page, browser: Browser) {
           phone.getByText(/Read the score back to both players/),
         ).toBeVisible();
         await phone.getByRole("button", { name: "Approve result" }).tap();
+        await phone.getByRole("button", { name: "Confirm approval" }).tap();
         await expect(phone.getByText("Q4 · Tuesday 18:30")).toBeVisible();
         await expect(phone.getByText("Ready to play")).toBeVisible();
         await fits(phone);
@@ -644,10 +668,12 @@ async function tournament(page: Page, browser: Browser) {
       await button(/ wins$/).click();
     }
     await button("Approve result").click();
+    await button("Confirm approval").click();
   }
 
   // Checks the champion and the private rating check, then reviews the verified balances.
-  await expect(desk.getByText(/Champion R980/)).toBeVisible();
+  // Fourteen whole R100 fees at 70/30 give ten to the champion and four to the runner-up.
+  await expect(desk.getByText(/Champion R1000 · Runner-up R400/)).toBeVisible();
   await expect(page.getByText("Private rating check")).toBeVisible();
   await expect(button("Confirm reconciliation and finish")).toBeDisabled();
   await page.getByText("Review verified balances").click();
@@ -705,7 +731,7 @@ async function tournament(page: Page, browser: Browser) {
   // Archives the tournament, then checks the next one starts with no retained fees.
   await createTournament(page, "Second Cup");
   await expect(button("Close entries and prepare draw")).toBeVisible();
-  await expect(page.getByText("Retained fees · R0")).toBeVisible();
+  await expect(page.getByText("Cash kept by the bar · R0")).toBeVisible();
   await page
     .getByRole("navigation", { name: "Championship" })
     .getByRole("link", { name: "Leaderboard" })
@@ -749,7 +775,12 @@ async function exchange(page: Page, browser: Browser) {
         await tab.goto("http://127.0.0.1:5183/app/player/register");
       }
       await tab.getByLabel("Public player name").fill(name);
-      for (const slot of [/Mon 17:00/, /Tue 17:00/, /I can check in on Friday/])
+      for (const slot of [
+        /Mon 17:00/,
+        /Tue 17:00/,
+        /I can check in on Friday/,
+        /I agree to the Terms/,
+      ])
         await tab.getByRole("checkbox", { name: slot }).click();
       await tab.getByRole("button", { name: "Submit entry" }).click();
       await expect(tab.getByText(/Entry received. Waiting/)).toBeVisible();

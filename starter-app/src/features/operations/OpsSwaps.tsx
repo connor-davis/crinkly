@@ -236,7 +236,8 @@ export function Swaps({ d, send }: Props) {
               />
             </Label>
             <small>
-              Required after Sunday 18:00. No swaps after either group starts.
+              Required after 18:00 the day before play. No swaps after either
+              group starts.
             </small>
             <Button
               disabled={

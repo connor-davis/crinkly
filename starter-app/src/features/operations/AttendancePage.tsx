@@ -4,7 +4,8 @@ import { useContext } from "react";
 import { Clock3 } from "lucide-react";
 import type { Match } from "../../app/model";
 import { publicBoard } from "../../app/sessionContext";
-import { dayName, ids, roundSize, roundStart } from "../../domain/format";
+import { knockoutCheckIns } from "../../domain/week";
+import { ids, roundSize, roundStart } from "../../domain/format";
 import { Facts, MatchTool, Note, OptionField, Panel } from "./WorkspaceParts";
 import { arrival, isQualifier } from "./workspaceHelpers";
 
@@ -63,7 +64,8 @@ function AttendanceSheet({ match }: { match: Match }) {
 // The check-in page. Staff use the cards to record who turned up by the deadline.
 export function Attendance({ matches }: { matches: Match[] }) {
   const { format } = useContext(publicBoard);
-  const days = dayName(format.rounds[1].date);
+  const checks = knockoutCheckIns(format);
+  const days = checks.length === 1 ? checks[0].label : "Knockout";
   // The roll call covers the first two rounds, but not the final.
   const roll = ids(format).slice(0, roundStart(format, 2));
   return (
@@ -85,10 +87,17 @@ export function Attendance({ matches }: { matches: Match[] }) {
           ]}
         />
         <Note icon={Clock3}>
-          Check in all {roundSize(format, 1) * 2} {days} players by{" "}
-          {format.rounds[1].start}. Use the{" "}
-          {format.rounds[1].name.toLowerCase().replace(/s$/, "")} fixtures to
-          find their scheduled pairings.
+          {checks.length === 1
+            ? "Check in all " +
+              roundSize(format, 1) * 2 +
+              " " +
+              days +
+              " players by " +
+              checks[0].start
+            : "Check in each group on its assigned day. " +
+              checks.map((c) => c.label + " by " + c.start).join(", ")}
+          . Use the {format.rounds[1].name.toLowerCase().replace(/s$/, "")}{" "}
+          fixtures to find their scheduled pairings.
         </Note>
       </Panel>
     </div>

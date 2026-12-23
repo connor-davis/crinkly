@@ -13,7 +13,9 @@ import { z } from "zod";
 import { db, useRecord } from "../../app/firebase";
 import { Button } from "../../components/ui/button";
 import { calendar } from "../../domain/calendar";
-import { dayName } from "../../domain/format";
+import { knockoutAgreement } from "../../domain/week";
+import { termsVersion } from "../../domain/terms";
+import { EntryTerms } from "./EntryTerms";
 
 // Checks the registration window from the server before the form opens.
 const windowSchema = z.object({
@@ -51,6 +53,7 @@ export function Registration({ uid }: { uid: string }) {
   // Form inputs, kept here until the player submits.
   const [slots, setSlots] = useState<string[]>([]);
   const [friday, setFriday] = useState(false);
+  const [agreed, setAgreed] = useState(false);
   const [preferred, setPreferred] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -62,8 +65,9 @@ export function Registration({ uid }: { uid: string }) {
 
   // Sends the entry after the player chooses slots and confirms the knockout days.
   async function submit() {
-    if (pending || !friday || !slots.length) return;
+    if (pending || !friday || !agreed || !slots.length) return;
     setPending(true);
+    setAgreed(false);
     setError("");
     try {
       // The transaction stops a second entry for the same player.
@@ -74,6 +78,7 @@ export function Registration({ uid }: { uid: string }) {
           available: [...slots].sort(),
           preferred: preferred || null,
           knockouts: friday,
+          terms: termsVersion,
           receivedAt: serverTimestamp(),
         });
       });
@@ -147,15 +152,16 @@ export function Registration({ uid }: { uid: string }) {
               checked={friday}
               onCheckedChange={(value) => setFriday(value === true)}
             />
-            I can check in on {dayName(c.format.rounds[1].date)} by{" "}
-            {c.format.rounds[1].start}
+            {knockoutAgreement(c.format)}
           </Label>
+          <EntryTerms format={c.format} checked={agreed} onChange={setAgreed} />
           <Button
             className="mt-4 w-full"
             onClick={submit}
             disabled={
               !slots.length ||
               !friday ||
+              !agreed ||
               pending ||
               dates.cached ||
               claim.cached

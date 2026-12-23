@@ -28,8 +28,10 @@ import {
 import { expect, it } from "vitest";
 import { type Action, clubActions } from "../src/domain/desk";
 import { autoSettleGrace, calendar } from "../src/domain/calendar";
+import { defaultFormat } from "../src/domain/format";
 import { workerRules, productionProcessorRules } from "../scripts/worker-rules";
 import { submit } from "../src/processor/requests";
+import { termsVersion } from "../src/domain/terms";
 
 it("ships the tested worker rules for the production audience only", () => {
   // Read the real rules, then build the production version of them.
@@ -94,7 +96,17 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
     .firestore() as unknown as Firestore;
 
   // Key dates for the week.
-  const c = calendar("2027-02-08");
+  // A Tuesday start with hand-picked registration windows, exercised through the actual worker.
+  const startDate = "2027-02-09";
+  const c = calendar(startDate, {
+    ...defaultFormat(startDate),
+    registration: {
+      priorityOpen: "2027-01-20",
+      priorityClose: "2027-01-22",
+      publicOpen: "2027-01-24",
+      close: "2027-02-05",
+    },
+  });
 
   // Seventeen fake players, A to Q.
   const players = Array.from("ABCDEFGHIJKLMNOPQ");
@@ -219,6 +231,7 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
           name: "Player " + uid,
           slots: [0, 1, 2, 3, 4, 5, 6, 7],
           knockouts: true,
+          terms: termsVersion,
         },
         at,
         err,
@@ -231,10 +244,21 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
         kind: "create",
         name: "Timed Cup",
         monday: c.monday,
+        format: c.format,
         allowOverlap: false,
       },
       c.priorityOpen - 2,
     );
+    const published = (
+      await getDocFromServer(doc(db, "registrationWindows/" + tid))
+    ).data()!;
+    for (const key of [
+      "priorityOpen",
+      "priorityClose",
+      "publicOpen",
+      "close",
+    ] as const)
+      expect(published[key].toMillis()).toBe(c[key]);
 
     // In production even the organiser's own login cannot read a tournament's private state.
     await assertFails(getDocFromServer(doc(db, tournamentPath(tid))));
@@ -291,14 +315,14 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
       await join(uid, uid === "Q" ? c.close : c.publicOpen + i);
 
     // The draw is refused on the wrong day, then runs after close.
-    await send(owner, { kind: "draw" }, c.close, /Thursday/);
+    await send(owner, { kind: "draw" }, c.close, /registration closes/);
 
     // Q is too late to join after close.
     await join("Q", c.close + 1, /closed/);
     await send(owner, { kind: "draw" }, c.close + 1);
 
     // The release is refused before its time.
-    await send(owner, { kind: "release" }, c.release - 1, /Friday/);
+    await send(owner, { kind: "release" }, c.release - 1, /Release the draw/);
     // No organiser browser is subscribed. Restart after the refusal, with
     // the next request already pending when the new process starts.
     expect(await agent!.stop()).toBe(0);
@@ -334,7 +358,7 @@ it("runs a standalone worker through stored deadlines, reserve replacement, lock
     await send("Q", { kind: "confirm" }, c.swapDeadline);
 
     // Locking is refused before the lock time, then works.
-    await send(owner, { kind: "lock" }, c.lock - 1, /Sunday/);
+    await send(owner, { kind: "lock" }, c.lock - 1, /Final lock/);
     await send(owner, { kind: "lock" }, c.lock);
     expect((await season()).get("phase")).toBe("Playing");
 

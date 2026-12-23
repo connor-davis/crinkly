@@ -1,11 +1,21 @@
 // The input rules for the desk: what each action must look like, and what the desk screen shows.
+import { bannerImage } from "./banner";
 import { z } from "zod";
 import { newSeries } from "./series";
 import { sponsors, prizePool, type Sponsor } from "./sponsors";
 import { roles } from "../app/demo";
 import { match, type Match } from "../app/model";
 import { format, prizes as splitPrizes, roundStart } from "./format";
+import { termsVersion } from "./terms";
 import { confirmedFinalAbsences, correctWarningAction } from "./noShowWarnings";
+
+// Names a player may not use: labels the board gives an empty place, and words the code itself owns.
+export const reservedName = (name: string) =>
+  ["vacant", "open place", "bye"].includes(name.toLowerCase()) ||
+  name.toLowerCase() === "prototype" ||
+  Object.getOwnPropertyNames(Object.prototype).some(
+    (word) => word.toLowerCase() === name.toLowerCase(),
+  );
 
 // A player's display name. It must be 2 to 28 letters, spaces, dots, apostrophes or hyphens.
 // Words like "vacant" are refused, so a real player cannot look like an empty seat.
@@ -13,13 +23,7 @@ export const playerName = z
   .string()
   .trim()
   .regex(/^[\p{L} .'-]{2,28}$/u)
-  .refine(
-    (name) =>
-      /\p{L}/u.test(name) &&
-      !["vacant", "open place", "bye", "constructor", "prototype"].includes(
-        name.toLowerCase(),
-      ),
-  );
+  .refine((name) => /\p{L}/u.test(name) && !reservedName(name));
 
 // A tournament name. It must be 2 to 40 characters, with no blanks at either end.
 export const tournamentName = z.string().trim().min(2).max(40);
@@ -164,7 +168,7 @@ export const action = z.discriminatedUnion("kind", [
     kind: z.literal("decline"),
     qualifier: z
       .string()
-      .regex(/^Q\d{1,2}$/)
+      .regex(/^Q(?:\d{1,2}|F[1-4])$/)
       .nullable(),
   }),
 
@@ -191,9 +195,44 @@ export const action = z.discriminatedUnion("kind", [
     uid: z.string().min(1).max(128),
     date: z.iso.date(),
   }),
-  z.strictObject({ kind: z.literal("cancel"), reason: explanation }),
+  // "fund" puts the fees of players already knocked out in the prize fund. Without it the venue keeps them.
+  z.strictObject({
+    kind: z.literal("cancel"),
+    reason: explanation,
+    fees: z.literal("fund").optional(),
+  }),
+
+  // Close entries. "smaller" lets an organiser draw the players there are, when the places did not fill.
+  z.strictObject({
+    kind: z.literal("draw"),
+    smaller: z.literal(true).optional(),
+  }),
+
+  // Move the current match to a new start, with the rest of its day or with every match still to play.
+  z.strictObject({
+    kind: z.literal("retime"),
+    startsAt: z.int().positive(),
+    all: z.literal(true).optional(),
+    reason: explanation,
+  }),
+
+  // Take back the last approved result, so a mistake can be put right.
+  z.strictObject({ kind: z.literal("reopen"), reason: explanation }),
 
   z.strictObject({ kind: z.literal("sponsors"), sponsors }),
+  z.strictObject({
+    kind: z.literal("edit"),
+    banner: bannerImage.nullable().optional(),
+    name: tournamentName,
+    plan: z
+      .strictObject({
+        monday: z.iso.date(),
+        allowOverlap: z.boolean().optional(),
+        format,
+      })
+      .optional(),
+    sponsors: sponsors.optional(),
+  }),
   z.strictObject({
     kind: z.literal("settleSeries"),
     series: z.string().regex(/^[a-f0-9]{6}$/),
@@ -202,6 +241,8 @@ export const action = z.discriminatedUnion("kind", [
   // Creating a tournament, and a player joining it with their name and preferred slots.
   z.strictObject({
     kind: z.literal("create"),
+    banner: bannerImage.nullable().optional(),
+    fundSequence: z.int().positive().optional(),
     name: tournamentName,
     monday: z.iso.date(),
     allowOverlap: z.boolean(),
@@ -217,8 +258,11 @@ export const action = z.discriminatedUnion("kind", [
     kind: z.literal("join"),
     name: playerName,
     preferred: z.int().min(0).max(63).optional(),
-    slots: z.array(z.int().min(0).max(63)).min(1).max(64),
+    // The worker requires availability unless all four quarter-finals are byes.
+    slots: z.array(z.int().min(0).max(63)).max(64),
     knockouts: z.literal(true),
+    // The player must agree to the current Terms and Rules every time they enter.
+    terms: z.literal(termsVersion),
   }),
 
   // Steps that need only the kind. They have no other fields.
@@ -228,12 +272,12 @@ export const action = z.discriminatedUnion("kind", [
       "break",
       "timeout",
       "rebuild",
-      "draw",
       "release",
       "confirm",
       "confirmSamples",
       "reoffer",
       "lock",
+      "autoLock",
       "approve",
       "finish",
     ] as const
@@ -269,6 +313,8 @@ export const deskView = z.object({
   lagStarted: z.int().optional(),
   approvalBlocked: z.boolean().optional(),
   revision: z.int(),
+  allowOverlap: z.boolean().optional(),
+  auditWeeks: z.array(z.iso.date()).optional(),
   phase: z.enum([
     "Setup",
     "Registration",
@@ -291,6 +337,8 @@ export const deskView = z.object({
     .optional(),
   // What the bar has kept: the venue cut, and the fees of players who did not turn up. Organisers only.
   bar: z.number().optional(),
+  // The fees a stopped event gave to the prize fund. Organisers only.
+  fundFees: z.number().optional(),
   // The tournament's format, which holds the fee, the day plan and the prize split.
   format: format.optional(),
   fixtures: z.array(match),
@@ -480,7 +528,7 @@ export function canCorrectArrival(d: Desk, side: "a" | "b") {
         (m.hold === "Decision required" && m.empty?.length === 1))) ||
       (m.status === "Provisional" && m.outcome === "Walkover" && !m.hold)) &&
     d.attendance[m[side]] === false &&
-    d.paid.includes(m[side])
+    (d.format.fee === 0 || d.paid.includes(m[side]))
   );
 }
 
@@ -497,6 +545,8 @@ export const installation = z.object({ ready: z.boolean(), demo: z.boolean() });
 export const ratingReport = z.object({
   week: z.string(),
   revision: z.number(),
+  // The action that saved this table. Every running tournament writes to the same one.
+  operation: z.string().optional(),
   rated: z.int(),
   played: z.int(),
   players: z.array(
@@ -514,12 +564,14 @@ export function eventPrizes(
   split: readonly number[],
   final?: Match,
   sponsors?: readonly Sponsor[],
+  fee = 100,
+  carryIn = 0,
 ) {
   if (
     final?.id === "Final" &&
     final.status === "Approved" &&
     final.outcome === "Vacancy"
   )
-    return { champion: 0, runnerUp: 0, semi: 0, quarter: 0 };
-  return prizes(prizePool(pot, sponsors), split);
+    return { champion: 0, runnerUp: 0, semi: 0, quarter: 0, carry: 0 };
+  return prizes(prizePool(pot, sponsors, carryIn), split, fee);
 }

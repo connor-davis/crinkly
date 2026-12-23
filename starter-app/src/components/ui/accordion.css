@@ -37,8 +37,9 @@
   > [data-slot="accordion-icon"] {
   transform: rotate(180deg);
 }
+/* Clip, not hidden: a hidden box can scroll inside itself while it opens, and its buttons then slip away from a tap. */
 [data-slot="accordion-content"] {
-  overflow: hidden;
+  overflow: clip;
 }
 .disclosureBody {
   display: grid;

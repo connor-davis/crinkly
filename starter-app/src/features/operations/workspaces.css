@@ -21,8 +21,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 0.5rem 1rem;
-  padding: 0 0 1rem;
-  border-bottom: 1px solid var(--ws-edge);
+  padding: 0;
   margin-bottom: 1.1rem;
 }
 
@@ -229,11 +228,12 @@
 /* Day picker and fixture list: the buttons and rows for choosing a day and match. */
 .workspace .ws-days {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(68px, 1fr));
   border-bottom: 1px solid var(--ws-edge);
 }
 
 .workspace .ws-days button {
+  padding-inline: 3px;
   min-height: 44px;
   cursor: pointer;
   border-bottom: 2px solid transparent;
@@ -330,13 +330,6 @@
   font-size: 0.86rem;
   cursor: pointer;
   overflow-wrap: anywhere;
-}
-
-.workspace .ws-check [data-slot="checkbox"] {
-  accent-color: var(--ws-gold);
-  flex: none;
-  width: 19px;
-  height: 19px;
 }
 
 .workspace .ws-check + [data-slot="button"] {

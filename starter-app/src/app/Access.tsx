@@ -13,7 +13,7 @@ import { Button } from "../components/ui/button";
 import { Disclosure } from "../components/Disclosure";
 import { Account } from "../features/account/Account";
 import { snapshot } from "../domain/desk";
-import { onSnapshot, collection, query, where } from "./data";
+import { onSnapshot, collection } from "./data";
 import { auth, db, hosted, timed, useRecord } from "./firebase";
 import { areas, board } from "./model";
 import { roles, demoBoard, type Role } from "./demo";
@@ -21,15 +21,13 @@ import { eventPath } from "./paths";
 import { membersPath } from "./paths";
 import { session, publicBoard } from "./sessionContext";
 import { WithMatches } from "./MatchWidgets";
-import { PlayerTournaments } from "../features/tournament/PlayerTournaments";
+import { Tournaments } from "../features/tournament/PlayerTournaments";
 import { TournamentPicker } from "../features/tournament/TournamentPicker";
 
-// Role screens load on demand. The workspace is only used in the local test environment.
-const Settings = lazy(() =>
-  import("../features/tournament/Tournament").then((m) => ({
-    default: m.Settings,
-  })),
-);
+// Keep the settings heading and links visible without downloading the full
+// tournament editor, scoring and payment screens.
+import { Settings } from "../features/tournament/TournamentSettings";
+
 const Tournament = lazy(() =>
   import("../features/tournament/Tournament").then((m) => ({
     default: m.Tournament,
@@ -62,6 +60,7 @@ export function Access() {
     cached,
     matches,
     phase,
+    planRevision,
     monday,
     paused,
     tournament,
@@ -73,15 +72,23 @@ export function Access() {
   const { uid, role, failed, ready, profile, demo, relisten } =
     useContext(session);
   const actual = useLocation({ select: (s) => s.pathname });
+  const create = useLocation({ select: (s) => s.search.create === true });
+  const creating = actual === "/organiser/tournament" && create;
+  const edit = useLocation({
+    select: (s) => s.search.edit === true && s.search.t === tournament,
+  });
+  const editing =
+    actual === "/organiser/tournament" && !creating && edit && !!tournament;
   const exercise = actual.startsWith("/practice/");
   const path = exercise ? actual.slice("/practice".length) : actual;
 
   // The path of the selected tournament's data in the database. There is none until one is created.
   const base = tournament ? eventPath(tournament) : undefined;
 
-  // Read the signed-in user's own record for this role.
+  // The tournament list is public. It needs no private entry for the featured event.
+  const publicList = role === "player" && path === "/player/tournaments";
   const info = useRecord(
-    role && base
+    role && base && !publicList
       ? base + (role === "player" ? "/entries/" + uid : "/views/" + role)
       : undefined,
     view,
@@ -110,22 +117,16 @@ export function Access() {
     }[];
   }>();
 
+  // Only member management renders the directory. A draw or a tournament
+  // change must not download club profiles, even for an organiser.
+  const showDirectory = role === "organiser" && path === "/organiser/users";
   useEffect(() => {
-    if (
-      !uid ||
-      role !== "organiser" ||
-      ![
-        "/organiser/users",
-        "/organiser/tournament",
-        "/organiser/draw",
-      ].includes(path)
-    )
+    if (!uid || !showDirectory) {
+      setDirectory(undefined);
       return;
-    const members = collection(db, membersPath);
+    }
     return onSnapshot(
-      path === "/organiser/users"
-        ? members
-        : query(members, where("role", "in", ["staff", "organiser"])),
+      collection(db, membersPath),
       (snap) => {
         setDirectory({
           uid,
@@ -133,7 +134,7 @@ export function Access() {
             id: m.id,
             role: m.get("role"),
             name: m.get("name") || "",
-            picture: path === "/organiser/users" ? m.get("picture") || "" : "",
+            picture: m.get("picture") || "",
             email: m.get("email") ?? m.id,
             requested: m.get("erasureRequested") === true,
             erasing: m.get("erasing") === true,
@@ -143,7 +144,7 @@ export function Access() {
       },
       () => setDirectory(undefined),
     );
-  }, [base, path, uid, role]);
+  }, [showDirectory, uid]);
 
   // Build the desk: use the saved one, or a blank setup view for a new user.
   let desk = info?.value?.desk;
@@ -166,7 +167,7 @@ export function Access() {
           ? "Registration"
           : "Setup",
       monday: monday ?? "",
-      revision: 0,
+      revision: planRevision ?? 0,
       players: 0,
       waiting: 0,
       confirmed: 0,
@@ -181,7 +182,7 @@ export function Access() {
   }
 
   // Organisers also get the member list, once it has loaded.
-  if (role === "organiser" && desk && directory && directory.uid === uid)
+  if (showDirectory && desk && directory && directory.uid === uid)
     desk = { ...desk, members: directory.items };
 
   // Sign-in state for the test-account buttons.
@@ -278,9 +279,9 @@ export function Access() {
         <p role="alert">This page requires a different role.</p>
       ) : failed ? (
         <p role="alert">Access unavailable</p>
-      ) : role === "player" && path === "/player/tournaments" ? (
+      ) : publicList ? (
         // The tournament list comes from the public boards, so it needs no private record first.
-        <PlayerTournaments />
+        <Tournaments />
       ) : info?.error ? (
         <p role="alert">Access unavailable</p>
       ) : role && (info || (loaded && !tournament)) ? (
@@ -311,11 +312,20 @@ export function Access() {
             <Settings role={role} desk={desk} practice={!!demo} />
           ) : connected ? (
             <>
-              {!["/organiser/users", "/player/receipts"].includes(path) && (
-                <TournamentPicker />
-              )}
+              {!creating &&
+                !editing &&
+                !["/organiser/users", "/player/receipts"].includes(path) && (
+                  <TournamentPicker />
+                )}
               <Tournament
-                key={uid + path + tournament}
+                key={
+                  uid +
+                  path +
+                  tournament +
+                  (role === "player" ? (planRevision ?? "") : "")
+                }
+                creating={creating}
+                editing={editing}
                 uid={uid}
                 path={path}
                 role={role}

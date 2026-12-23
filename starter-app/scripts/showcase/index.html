@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';font-src data:;img-src data: blob:;frame-src 'self' about:;connect-src 'none';base-uri 'none';form-action 'none'"
+  />
+  <title>Crinkly · Full app review</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #09090a;
+      color: #fff8e9;
+      font: 14px system-ui;
+      color-scheme: dark;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      height: 100dvh;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 56px;
+      background: #201e1b;
+      border-bottom: 1px solid #725f3a;
+      padding: 6px 12px;
+    }
+    b {
+      font-size: 11px;
+      letter-spacing: 2px;
+      color: #efc66f;
+    }
+    span {
+      color: #cfcbc5;
+      font-size: 12px;
+      margin-right: auto;
+    }
+    button,
+    select {
+      border-radius: 8px;
+      border: 1px solid #595653;
+      background: #282726;
+      padding: 0 12px;
+      height: 40px;
+      font: 600 13px system-ui;
+      color: inherit;
+      cursor: pointer;
+      min-width: 0;
+    }
+    button:hover,
+    select:hover,
+    :focus-visible {
+      border-color: #efc66f;
+    }
+    button[aria-pressed="true"],
+    #pages {
+      background: #efc66f;
+      color: #191611;
+      border-color: #efc66f;
+    }
+    #pages {
+      width: 224px;
+    }
+    main {
+      min-height: 0;
+      flex: 1;
+      display: flex;
+      justify-content: center;
+    }
+    iframe {
+      width: 100%;
+      height: 100%;
+      border: none;
+      display: block;
+    }
+    iframe.phone {
+      max-width: 390px;
+      box-shadow: 0 0 0 1px #575550;
+    }
+    #hint {
+      position: fixed;
+      left: 50%;
+      transform: translateX(-50%);
+      top: 62px;
+      padding: 12px 18px;
+      background: #f7dc99;
+      color: #131313;
+      border-radius: 10px;
+    }
+    @media (max-width: 850px) {
+      header {
+        padding: 5px 7px;
+        gap: 5px;
+      }
+      header b,
+      header span {
+        display: none;
+      }
+      #pages {
+        flex: 1;
+        max-width: 330px;
+      }
+      button,
+      select {
+        padding: 0 7px;
+      }
+    }
+    @media (max-width: 525px) {
+      #size {
+        display: none;
+      }
+      header {
+        min-height: 50px;
+      }
+      #role {
+        width: 95px;
+      }
+      button,
+      select {
+        font-size: 12px;
+      }
+    }
+  </style>
+  <header>
+    <b>CRINKLY</b><span>Offline review · Sample data</span>
+    <button id="back" title="Go back" aria-label="Go back">←</button>
+    <select id="role" aria-label="View as">
+      <option value="player">Player</option>
+      <option value="staff">Staff</option>
+      <option value="organiser">Organiser</option>
+      <option value="guest">Spectator</option>
+    </select>
+    <select id="pages" aria-label="All pages">
+      <option value="">All pages</option>
+    </select>
+    <button id="size" aria-pressed="false">Phone view</button
+    ><button id="reset" title="Restore the original sample data">Reset</button>
+  </header>
+  <main><iframe id="app" title="Crinkly offline app"></iframe></main>
+  <output id="hint" hidden></output>
+  <script>
+    const openId = "2027-02-15-6abcde",
+      playing = "2027-02-08-5eed01",
+      draw = "2027-02-22-55cc11",
+      confirming = "2027-03-01-a1bcde";
+    const groups = {
+      Club: [
+        ["Overview", "/"],
+        ["Upcoming overview", "/?t=" + openId],
+        ["Tournaments", "/tournaments"],
+        ["Bracket chooser", "/bracket"],
+        ["Live bracket", "/bracket?t=" + playing],
+        ["Schedule chooser", "/schedule"],
+        ["Playing schedule", "/schedule?t=" + playing],
+        ["Match details", "/matches/QF1?t=" + playing],
+        ["Rules", "/rules"],
+        ["Leaderboard", "/leaderboard"],
+        ["Series standings", "/series/ab11cd"],
+        ["TV view", "/tv"],
+        ["TV countdown", "/tv?t=" + openId],
+        ["Opening screen", "/?preview=opening"],
+        ["App update", "/?preview=update"],
+        ["Alerts", "/alerts"],
+        ["Account", "/account"],
+        ["Privacy", "/privacy"],
+        ["Terms of use", "/terms"],
+      ],
+      Player: [
+        ["Player home", "/player"],
+        ["My tournaments", "/player/tournaments"],
+        ["My entry", "/player/entry?t=" + playing],
+        ["Registration", "/player/register?t=" + openId],
+        ["Two-week entry", "/player/register?t=2027-03-08-98ab12"],
+        ["Confirm a place", "/player/entry?t=" + confirming],
+        ["My fixtures", "/player/fixtures?t=" + playing],
+        ["Swaps", "/player/swaps?t=" + confirming],
+        ["Receipts and winnings", "/player/receipts"],
+      ],
+      Staff: [
+        ["Staff home", "/staff"],
+        ["Match desk", "/staff/table"],
+        ["Attendance", "/staff/attendance"],
+        ["Scoring", "/staff/scoring"],
+        ["Incidents", "/staff/incidents"],
+      ],
+      Organiser: [
+        ["Organiser home", "/organiser"],
+        ["Manage tournament", "/organiser/tournament?t=" + playing],
+        ["Create tournament", "/organiser/tournament?create=true"],
+        ["Edit tournament", "/organiser/tournament?t=" + openId + "&edit=true"],
+        ["Users", "/organiser/users"],
+        ["Draw", "/organiser/draw?t=" + draw],
+        ["Payments", "/organiser/payments"],
+        ["Review", "/organiser/review"],
+        ["Ratings", "/organiser/ratings"],
+        ["Audit", "/organiser/audit"],
+        ["First-time setup", "/setup"],
+      ],
+      Spectator: [
+        ["Sign in", "/account"],
+        ["Public bracket", "/bracket"],
+        ["Public schedule", "/schedule"],
+        ["Public series", "/series/ab11cd"],
+        ["Player rulebook", "/rules"],
+      ],
+      "Empty states": [
+        ["Player · No events", "/tournaments", "player"],
+        ["Staff · No events", "/tournaments", "staff"],
+        ["Organiser · No events", "/tournaments", "organiser"],
+        ["No bracket", "/bracket", "guest"],
+        ["No schedule", "/schedule", "guest"],
+      ],
+      "Practice tools": [
+        ...[
+          ["player", "register", "Entry practice"],
+          ["player", "fixtures", "Sample fixtures"],
+          ["player", "swaps", "Swap planner"],
+          ["staff", "attendance", "Practice attendance"],
+          ["staff", "scoring", "Practice scoring"],
+          ["staff", "incidents", "Practice incidents"],
+          ["organiser", "draw", "Sample draw"],
+          ["organiser", "payments", "Sample payments"],
+          ["organiser", "review", "Sample review"],
+          ["organiser", "ratings", "Sample ratings"],
+          ["organiser", "audit", "Sample audit"],
+        ].map(([r, p, n]) => [n, "/practice/" + r + "/" + p, r]),
+      ],
+    };
+    const byId = (id) => document.getElementById(id),
+      role = byId("role"),
+      pages = byId("pages"),
+      frame = byId("app"),
+      size = byId("size"),
+      stack = [];
+    let empty = false,
+      available = false,
+      timer;
+    for (const [key, items] of Object.entries(groups)) {
+      const section = document.createElement("optgroup");
+      section.label = key;
+      for (const [name, path, r] of items) {
+        const target =
+          (key === "Staff" && path !== "/staff") ||
+          (key === "Organiser" &&
+            [
+              "/organiser/payments",
+              "/organiser/review",
+              "/organiser/audit",
+            ].includes(path))
+            ? path + "?t=" + playing
+            : path;
+        const op = new Option(name, target);
+        op.dataset.role =
+          r ||
+          (key === "Club" ? "" : key === "Spectator" ? "guest" : key.toLowerCase());
+        op.dataset.empty = key === "Empty states" ? "yes" : "no";
+        section.append(op);
+      }
+      pages.append(section);
+    }
+    function jump(r, path, blank = false) {
+      if (!available) return;
+      role.value = r;
+      empty = blank;
+      frame.contentWindow.jump(r, path, blank);
+    }
+    window.setRole = (r) => {
+      role.value = r;
+      setTimeout(() => jump(r, r === "guest" ? "/account" : "/"), 0);
+    };
+    window.moved = (href) => {
+      const path = href.replace(/^\/app/, "") || "/",
+        r = role.value;
+      const key = JSON.stringify([r, path, empty]);
+      if (stack.at(-1) !== key) stack.push(key);
+      const current = Array.from(pages.options).filter(
+        (o) =>
+          (o.dataset.role ? o.dataset.role === r : r !== "guest") &&
+          o.dataset.empty === (empty ? "yes" : "no"),
+      );
+      const match =
+        current.find((o) => o.value === path) ||
+        current.find((o) => o.value.split("?")[0] === path.split("?")[0]);
+      pages.options[0].text =
+        innerWidth < 526
+          ? "All pages"
+          : "All pages" + (match ? " · " + match.text : "");
+      pages.selectedIndex = 0;
+    };
+    window.ready = () => {
+      available = true;
+    };
+    window.hint = (msg) => {
+      const el = byId("hint");
+      el.textContent = msg;
+      el.hidden = false;
+      clearTimeout(timer);
+      timer = setTimeout(() => (el.hidden = true), 3200);
+    };
+    pages.onchange = () => {
+      const op = pages.selectedOptions[0];
+      if (op.value)
+        jump(
+          op.dataset.role || (role.value === "guest" ? "player" : role.value),
+          op.value,
+          op.dataset.empty === "yes",
+        );
+    };
+    role.onchange = () =>
+      jump(role.value, role.value === "guest" ? "/bracket" : "/" + role.value);
+    byId("back").onclick = () => {
+      stack.pop();
+      jump(...JSON.parse(stack.pop() || '["player","/",false]'));
+    };
+    size.onclick = () => {
+      const on = frame.classList.toggle("phone");
+      size.setAttribute("aria-pressed", String(on));
+      size.textContent = on ? "Full width" : "Phone view";
+    };
+    byId("reset").onclick = () => location.reload();
+    frame.srcdoc = new TextDecoder().decode(
+      Uint8Array.from(atob("EMBEDDED_APP"), (c) => c.charCodeAt(0)),
+    );
+  </script>
+</html>

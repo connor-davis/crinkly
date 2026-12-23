@@ -10,7 +10,7 @@ import { Label } from "../../components/ui/label";
 import { timed } from "../../app/firebase";
 import { calendar, regulation } from "../../domain/calendar";
 import { canCorrectArrival } from "../../domain/desk";
-import { dayName, roundStart } from "../../domain/format";
+import { roundStart } from "../../domain/format";
 import { arrivalStatus, useMatchTime } from "../matches/matchTime";
 import { formatOf, Rows, type Props } from "./OpsShared";
 
@@ -68,7 +68,7 @@ export function VacancyReview({ d, send }: Props) {
   const [checked, confirm] = useState(false);
 
   const format = formatOf(d);
-  const now = useMatchTime(d.monday, false, format);
+  const now = useMatchTime(d.monday, false, format, d.current, m);
   const arrival = arrivalStatus(d.monday, d.current, now, format, m);
   const matchStarted =
     !timed ||
@@ -78,7 +78,7 @@ export function VacancyReview({ d, send }: Props) {
   const eligible =
     single &&
     d.attendance[m[remaining]] === true &&
-    d.paid.includes(m[remaining]);
+    (format.fee === 0 || d.paid.includes(m[remaining]));
   const awaitingArrival =
     single &&
     d.current < roundStart(format, 2) &&
@@ -109,10 +109,7 @@ export function VacancyReview({ d, send }: Props) {
         <p role="alert">Resolve pending incidents before continuing.</p>
       ) : awaitingArrival ? (
         <>
-          <p>
-            Verify the remaining player’s {dayName(format.rounds[1].date)}{" "}
-            arrival.
-          </p>
+          <p>Verify the remaining player’s {m.day} arrival.</p>
           {timed && <small>{arrival.label}</small>}
           <Button
             disabled={!arrival.canArrive}
@@ -208,13 +205,15 @@ export function FinalReview({ d, send }: Props) {
   const [reason, setReason] = useState("");
   const [checked, confirm] = useState(false);
   const format = formatOf(d);
-  const now = useMatchTime(d.monday, false, format);
+  const now = useMatchTime(d.monday, false, format, d.current, m);
 
   const sides = (["a", "b"] as const).filter(
     (side) => !m.empty?.includes(side),
   );
   const eligible = sides.filter(
-    (side) => d.attendance[m[side]] === true && d.paid.includes(m[side]),
+    (side) =>
+      d.attendance[m[side]] === true &&
+      (format.fee === 0 || d.paid.includes(m[side])),
   );
   const waiting =
     sides.length > 0 &&

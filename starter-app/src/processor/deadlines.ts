@@ -9,7 +9,7 @@ import {
   where,
   type Firestore,
 } from "../app/data";
-import type { State } from "../domain/competition";
+import { allConfirmed, type State } from "../domain/competition";
 import type { Action } from "../domain/desk";
 import { answerWindow, playDates } from "../domain/dayCheck";
 import { arrivalWindow, autoSettleGrace, calendar } from "../domain/calendar";
@@ -34,6 +34,17 @@ export function deadlineWork(s: State): { at: number; action: Action }[] {
         action: { kind: "dayCheck", date },
       });
   const m = s.fixtures[s.current];
+
+  // Every place is confirmed, so the draw locks on time even if the organiser forgets.
+  if (
+    s.phase === "Confirmation" &&
+    allConfirmed(s) &&
+    !s.incidents?.some((i) => !i.decision)
+  )
+    work.push({
+      at: calendar(s.monday, s.format).lock + 1,
+      action: { kind: "autoLock" },
+    });
   if (
     s.phase === "Playing" &&
     m &&
@@ -93,6 +104,10 @@ export async function enqueueDeadline(
   });
 }
 
+// How long to wait after a passing network error, and how many times to try.
+const retryDelay = 5_000;
+const maxRetries = 10;
+
 // Snapshots reschedule the one next deadline. Timers never reread a tournament on an interval.
 export function watchDeadlines(
   db: Firestore,
@@ -103,17 +118,25 @@ export function watchDeadlines(
   let stopped = false;
   let events: State[] = [];
   let clockOffset = 0;
-  const attempted = new Set<string>();
+  // Each job already tried, with the time it was due.
+  const attempted = new Map<string, number>();
+  // Short network errors are tried again. The count starts over after any queued job.
+  let failures = 0;
   const schedule = () => {
     clearTimeout(timer);
     const next = events
-      .flatMap((s) =>
-        deadlineWork(s).map((job) => ({
-          ...job,
-          s,
-          key: jobKey(s.id, s.revision, job.action),
-        })),
-      )
+      .flatMap((s) => {
+        // One damaged tournament must not stop the deadlines of the others.
+        try {
+          return deadlineWork(s).map((job) => ({
+            ...job,
+            s,
+            key: jobKey(s.id, s.revision, job.action),
+          }));
+        } catch {
+          return [];
+        }
+      })
       .filter((job) => !attempted.has(job.key))
       .sort((a, b) => a.at - b.at)[0];
     if (!next || stopped) return;
@@ -122,11 +145,23 @@ export function watchDeadlines(
         if (stopped) return;
         void enqueueDeadline(db, uid, next.s, next.action)
           .then((id) => {
-            if (id) attempted.add(next.key);
+            failures = 0;
+            if (id) attempted.set(next.key, next.at);
             // The queue snapshot schedules again after this slot has settled.
             if (id) schedule();
           })
-          .catch(failed);
+          .catch((error) => {
+            // A passing network error waits and tries again. Only a lasting one stops the worker.
+            const code = (error as { code?: string } | null)?.code;
+            if (
+              !["unavailable", "aborted", "deadline-exceeded"].includes(
+                code ?? "",
+              ) ||
+              ++failures > maxRetries
+            )
+              return failed(error);
+            timer = setTimeout(schedule, retryDelay);
+          });
       },
       Math.min(2_000_000_000, Math.max(0, next.at - Date.now() - clockOffset)),
     );
@@ -155,16 +190,18 @@ export function watchDeadlines(
       ) {
         // A fast device clock may wake before the server deadline. Calibrate from
         // the refusal's server time and try once more at the actual boundary.
-        const handled = snap.get("handledAt");
-        if (snap.get("error") && handled?.toMillis) {
-          clockOffset = handled.toMillis() - Date.now();
-          attempted.delete(
-            jobKey(
-              snap.get("tournament"),
-              snap.get("revision"),
-              snap.get("action"),
-            ),
+        // Any other refusal waits for the tournament to change. Trying again at once would never end.
+        const asked = snap.get("at");
+        if (snap.get("error") && asked?.toMillis) {
+          const key = jobKey(
+            snap.get("tournament"),
+            snap.get("revision"),
+            snap.get("action"),
           );
+          if (asked.toMillis() < (attempted.get(key) ?? 0)) {
+            clockOffset = snap.get("handledAt").toMillis() - Date.now();
+            attempted.delete(key);
+          }
         }
         schedule();
       }

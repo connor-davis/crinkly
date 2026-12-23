@@ -59,6 +59,28 @@ export async function prepareWarnings(
     };
   }
 
+  // Taking back a result withdraws the active warnings it gave.
+  if (action.kind === "reopen") {
+    const fixture = after.fixtures[after.current].id;
+    const refs = (["a", "b"] as const).map((side) =>
+      doc(db, warningPath, before.id + "_" + fixture + "_" + side),
+    );
+    const found = await Promise.all(refs.map((ref) => tx.get(ref)));
+    const active = found.filter(
+      (w) => w.exists() && !warningRecord.parse(w.data()).correctedBy,
+    );
+    return {
+      keys: active.map((w) => w.id),
+      write: () => {
+        for (const w of active)
+          tx.update(w.ref, {
+            correctedBy: operation,
+            correctedAt: serverTimestamp(),
+          });
+      },
+    };
+  }
+
   const warnings = confirmedNoShows(before, after, action).map((warning) => {
     const key = warningId.parse(warningKey(warning));
     return { key, data: noShowWarning.parse({ ...warning, operation }) };
@@ -84,11 +106,12 @@ export async function verifyWarnings(
     .max(2)
     .parse(saved.get("warnings") ?? []);
 
-  const correction = saved.get("action.kind") === "correctWarning";
+  const single = saved.get("action.kind") === "correctWarning";
+  const correction = single || saved.get("action.kind") === "reopen";
 
   requireState(
     new Set(keys).size === keys.length &&
-      (!correction ||
+      (!single ||
         (keys.length === 1 && saved.get("action.warning") === keys[0])),
     "The saved warning references do not match.",
   );

@@ -6,6 +6,7 @@ import { personalRecords } from "../src/domain/statements";
 import { rebuild, topTen } from "../src/domain/standings";
 import { deskView, eventPrizes, type Action } from "../src/domain/desk";
 import type { Role } from "../src/app/demo";
+import { termsVersion } from "../src/domain/terms";
 
 // The sixteen fake players, named Player A to Player P.
 const people = Array.from(
@@ -68,7 +69,13 @@ function run(state = blank()) {
       });
       for (const [i, name] of people.entries())
         act(
-          { kind: "join", name, slots: [Math.floor(i / 2)], knockouts: true },
+          {
+            kind: "join",
+            name,
+            slots: [Math.floor(i / 2)],
+            knockouts: true,
+            terms: termsVersion,
+          },
           name,
           "player",
         );
@@ -228,6 +235,7 @@ describe("organiser bracket rulings", () => {
       runnerUp: 300,
       semi: 0,
       quarter: 0,
+      carry: 0,
     });
 
     // The report is the same as before the final ruling.
@@ -285,6 +293,7 @@ describe("organiser bracket rulings", () => {
       runnerUp: 0,
       semi: 0,
       quarter: 0,
+      carry: 0,
     });
 
     // The report is unchanged by the ruling.

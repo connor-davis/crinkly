@@ -6,6 +6,23 @@ import {
   historyPath,
 } from "../src/app/paths";
 import { tournamentId } from "../src/domain/tournaments";
+import { defaultFormat } from "../src/domain/format";
+import { termsVersion } from "../src/domain/terms";
+import { stripHeaders, bannerImage } from "../src/domain/banner";
+const banner = stripHeaders(
+  "data:image/jpeg;base64," +
+    readFileSync("tests/banner.jpg").toString("base64"),
+);
+it("accepts wide artwork and rejects malformed or oversized data", () => {
+  expect(bannerImage.safeParse(banner).success).toBe(true);
+  for (const bad of [
+    banner.slice(0, -24),
+    banner + "x".repeat(164000),
+    "data:image/jpeg;base64,/9j/AAAA",
+    "data:image/svg+xml;base64,AA==",
+  ])
+    expect(bannerImage.safeParse(bad).success).toBe(false);
+});
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
@@ -100,10 +117,64 @@ it("settles competing cash, incident and refund decisions once across two organi
     await act({
       kind: "create",
       name: "Cup " + monday,
+      ...(tids.length === 0 ? { banner } : {}),
       monday,
       allowOverlap: false,
     });
-    for (const kind of ["fill", "draw", "release", "confirmSamples"] as const)
+    if (tids.length === 1) {
+      const imagePath = base + "/views/banner";
+      expect((await read(imagePath)).get("image")).toBe(banner);
+      await expect(
+        data.setDoc(doc(staff.db, imagePath), { image: banner, version: 3 }),
+      ).rejects.toMatchObject({ code: "permission-denied" });
+      const date = "2027-02-09";
+      const plan = {
+        monday: date,
+        format: defaultFormat(date),
+        allowOverlap: true,
+      };
+      const edit = { kind: "edit", name: "Rescheduled Cup", plan } as const;
+      const stale = command(edit);
+      await act(edit);
+      week = date;
+      expect((await season()).get("auditWeeks")).toEqual([monday, date]);
+      expect((await read("registrationWindows/" + tid)).get("monday")).toBe(
+        date,
+      );
+      expect(
+        (await read("publicCompetitions/" + tid)).get("planRevision"),
+      ).toBe(revision);
+      await expect(submit(lead.db, lead.uid, stale)).rejects.toThrow(
+        /event changed/,
+      );
+      const player = client("helper");
+      const enter = command({
+        kind: "join",
+        terms: termsVersion,
+        name: "Sam",
+        knockouts: true,
+        slots: [0],
+      });
+      await expect(
+        submit(player.db, player.uid, { ...enter, revision: 0 }),
+      ).rejects.toThrow(/details changed/);
+      await act({ kind: "fill" });
+      await expect(submit(lead.db, lead.uid, command(edit))).rejects.toThrow(
+        /first entry/,
+      );
+      await act({
+        kind: "edit",
+        name: "Winter Cup",
+        sponsors: [],
+        banner: null,
+      });
+      expect((await season()).get("name")).toBe("Winter Cup");
+      expect((await read(imagePath)).get("image")).toBeNull();
+      expect(
+        (await read("publicCompetitions/" + tid)).get("bannerVersion"),
+      ).toBeUndefined();
+    } else await act({ kind: "fill" });
+    for (const kind of ["draw", "release", "confirmSamples"] as const)
       await act({ kind });
   }
 
@@ -287,6 +358,7 @@ it("settles competing cash, incident and refund decisions once across two organi
     // The second payment is refunded too.
     await act({ kind: "refund", reference: "ENTRY-102" });
     const cancelled = await season();
+    expect(cancelled.get("cancelledAt")).toBeGreaterThan(0);
     expect(
       cancelled.get("payments").map((p: { state: string }) => p.state),
     ).toEqual(["Refunded", "Refunded"]);
