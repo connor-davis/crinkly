@@ -122,8 +122,16 @@ export function watchDeadlines(
   const attempted = new Map<string, number>();
   // Short network errors are tried again. The count starts over after any queued job.
   let failures = 0;
+  // One deadline write at a time. A second one is refused by the rules, and that would stop the worker.
+  let writing = false;
+  // Set when something changed during a write, so the next job is worked out again afterwards.
+  let missed = false;
   const schedule = () => {
     clearTimeout(timer);
+    if (writing) {
+      missed = true;
+      return;
+    }
     const next = events
       .flatMap((s) => {
         // One damaged tournament must not stop the deadlines of the others.
@@ -143,14 +151,18 @@ export function watchDeadlines(
     timer = setTimeout(
       () => {
         if (stopped) return;
+        writing = true;
+        missed = false;
         void enqueueDeadline(db, uid, next.s, next.action)
           .then((id) => {
+            writing = false;
             failures = 0;
             if (id) attempted.set(next.key, next.at);
             // The queue snapshot schedules again after this slot has settled.
-            if (id) schedule();
+            if (id || missed) schedule();
           })
           .catch((error) => {
+            writing = false;
             // A passing network error waits and tries again. Only a lasting one stops the worker.
             const code = (error as { code?: string } | null)?.code;
             if (

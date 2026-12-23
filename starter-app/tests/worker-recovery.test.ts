@@ -13,6 +13,9 @@ const h = vi.hoisted(() => ({
   sets: [] as any[],
   rev: 0,
   reject: null as any,
+  // Holds a transaction open, so a test can send a snapshot while it runs.
+  hold: null as Promise<void> | null,
+  runs: 0,
 }));
 vi.mock("../src/app/data", () => ({
   collection: (_d: any, p: string) => ({ k: "col", p, path: p }),
@@ -27,6 +30,8 @@ vi.mock("../src/app/data", () => ({
     return () => {};
   },
   runTransaction: async (_db: any, fn: any) => {
+    h.runs++;
+    if (h.hold) await h.hold;
     if (h.reject) {
       const e = h.reject;
       h.reject = null;
@@ -77,6 +82,8 @@ beforeEach(() => {
   h.doc = {};
   h.sets = [];
   h.reject = null;
+  h.hold = null;
+  h.runs = 0;
 });
 afterEach(() => vi.useRealTimers());
 
@@ -116,6 +123,35 @@ it("retries a deadline after a short network error and stops only after the cap"
   await vi.advanceTimersByTimeAsync(10);
   expect(failed2).toHaveBeenCalledTimes(1);
   stop2();
+});
+
+// Two deadline writes at once: the rules refuse the second, and that refusal stops the worker.
+it("never writes a second deadline request while one is still being written", async () => {
+  const s = state();
+  vi.useFakeTimers({
+    now: answerWindow(s, playDates(s)[0]).deadline + 60_000,
+  });
+  let release = () => {};
+  h.hold = new Promise((done) => (release = done));
+  // The first write finds an old revision, so it queues nothing.
+  h.rev = s.revision + 1;
+  const stop = watchDeadlines({} as any, "worker", vi.fn());
+  const events = h.listeners.find((l) => l.ref.k === "col")!;
+  const queue = h.listeners.find((l) => l.ref.k === "doc")!;
+  const snapshot = (at = s) =>
+    events.next({ metadata: meta, docs: [{ data: () => at }] });
+  snapshot();
+  await vi.advanceTimersByTimeAsync(10);
+  // The tournament changes and the queue settles while that write is still open.
+  snapshot({ ...s, revision: s.revision + 1 });
+  queue.next({ metadata: meta, get: () => undefined });
+  await vi.advanceTimersByTimeAsync(10);
+  expect(h.runs).toBe(1);
+  // The change that arrived meanwhile is not lost: its job is written next.
+  release();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(h.sets.map((d) => d.revision)).toEqual([s.revision + 1]);
+  stop();
 });
 
 // Finding 3: a player who is already checked in keeps the place, even when the check runs late.
